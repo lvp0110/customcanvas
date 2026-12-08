@@ -1,0 +1,145 @@
+export type Tool = 'select';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface StrokeStyle {
+  color: string;
+  width: number;
+  opacity: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  dash: number[];
+}
+
+export interface FillStyle {
+  color: string;
+  opacity: number;
+  enabled: boolean;
+}
+
+export interface SizeMm {
+  w: number;
+  h: number;
+}
+
+export type CanvasObject =
+  | {
+      id: string;
+      type: 'path';
+      points: Point[];
+      style: StrokeStyle;
+      soft: boolean;
+      erase?: boolean;
+    }
+  | {
+      id: string;
+      type: 'line';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      style: StrokeStyle;
+      sizeMm?: SizeMm;
+    }
+  | {
+      id: string;
+      type: 'rect';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      style: StrokeStyle;
+      fill: FillStyle;
+      sizeMm?: SizeMm;
+    }
+  | {
+      id: string;
+      type: 'ellipse';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      style: StrokeStyle;
+      fill: FillStyle;
+      sizeMm?: SizeMm;
+    }
+  | {
+      id: string;
+      type: 'arrow';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      style: StrokeStyle;
+      sizeMm?: SizeMm;
+    }
+  | {
+      id: string;
+      type: 'polygon';
+      points: Point[];
+      style: StrokeStyle;
+      fill: FillStyle;
+      closed: boolean;
+      sizeMm?: SizeMm;
+    }
+  | {
+      id: string;
+      type: 'text';
+      x: number;
+      y: number;
+      text: string;
+      fontSize: number;
+      fontFamily: string;
+      style: StrokeStyle;
+      fill: FillStyle;
+    }
+  | {
+      id: string;
+      type: 'image';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      src: string;
+    };
+
+export interface Layer {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
+  objects: CanvasObject[];
+}
+
+export interface CanvasSettings {
+  width: number;
+  height: number;
+  background: string;
+  showGrid: boolean;
+  gridSize: number;
+  snapToGrid: boolean;
+}
+
+export interface ViewState {
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface AppState {
+  layers: Layer[];
+  activeLayerId: string;
+  selectedIds: string[];
+  tool: Tool;
+  stroke: StrokeStyle;
+  fill: FillStyle;
+  fontSize: number;
+  fontFamily: string;
+  settings: CanvasSettings;
+  view: ViewState;
+  recentColors: string[];
+}
