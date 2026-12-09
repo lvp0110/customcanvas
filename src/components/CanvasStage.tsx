@@ -1,28 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCanvas } from '../store/CanvasContext';
-import type { Point } from '../types';
+import type { CanvasObject, Point, StrokeStyle } from '../types';
 import {
   drawGrid,
   drawLayer,
+  drawObject,
+  drawResizeHandles,
   drawSizeLabel,
   getObjectBounds,
+  handleCursor,
+  hitResizeHandle,
   hitTest,
   preloadImage,
+  resizeImageByHandle,
   snapPoint,
+  type ResizeHandle,
 } from '../utils/draw';
+import { uid } from '../utils/id';
+import { lengthPxToMmScaled } from '../utils/layout';
+import { roundMm } from '../utils/units';
+
+const LINE_STROKE: StrokeStyle = {
+  color: '#000000',
+  width: 1,
+  opacity: 1,
+  lineCap: 'butt',
+  lineJoin: 'miter',
+  dash: [],
+};
 
 export function CanvasStage() {
   const { state, activeLayer, dispatch } = useCanvas();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
 
-  const drawingRef = useRef(false);
+  const draggingRef = useRef(false);
   const moveOriginRef = useRef<Point | null>(null);
-  const moveHistoryPushedRef = useRef(false);
+  const historyPushedRef = useRef(false);
+  const resizeHandleRef = useRef<ResizeHandle | null>(null);
+  const resizeStartBoundsRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const resizeObjectIdRef = useRef<string | null>(null);
+  const lineStartRef = useRef<Point | null>(null);
 
   const [pointerInfo, setPointerInfo] = useState({ x: 0, y: 0 });
+  const [cursor, setCursor] = useState('default');
 
-  const { settings, selectedIds, layers } = state;
+  const { settings, selectedIds, layers, tool } = state;
+  const drawingLine = tool === 'line' || tool === 'arrow' || tool === 'scale';
+  const isScaleTool = tool === 'scale';
+
+  const selectedImage = (() => {
+    if (selectedIds.length !== 1) return null;
+    const obj = activeLayer.objects.find((o) => o.id === selectedIds[0]);
+    return obj?.type === 'image' ? obj : null;
+  })();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -40,6 +72,10 @@ export function CanvasStage() {
     return () => ro.disconnect();
   }, [dispatch]);
 
+  useEffect(() => {
+    setCursor(drawingLine ? 'crosshair' : 'default');
+  }, [drawingLine]);
+
   const screenToCanvas = useCallback(
     (clientX: number, clientY: number): Point => {
       const canvas = canvasRef.current;
@@ -53,6 +89,24 @@ export function CanvasStage() {
     },
     [settings.width, settings.height, settings.gridSize, settings.snapToGrid],
   );
+
+  const clearOverlay = () => {
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    const ctx = overlay.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+  };
+
+  const drawPreview = (obj: CanvasObject) => {
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    const ctx = overlay.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    drawObject(ctx, obj);
+    drawSizeLabel(ctx, obj, 1);
+  };
 
   const render = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -95,7 +149,10 @@ export function CanvasStage() {
         for (const obj of active.objects) {
           if (!selectedIds.includes(obj.id)) continue;
           const b = getObjectBounds(obj);
-          ctx.strokeRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+          if (obj.type === 'image' && selectedIds.length === 1) {
+            drawResizeHandles(ctx, b);
+          }
         }
         ctx.restore();
       }
@@ -123,7 +180,10 @@ export function CanvasStage() {
         dispatch({ type: 'DELETE_SELECTED' });
       }
       if (e.key === 'Escape') {
+        lineStartRef.current = null;
+        clearOverlay();
         dispatch({ type: 'SET_SELECTED', ids: [] });
+        dispatch({ type: 'SET_TOOL', tool: 'select' });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -134,6 +194,28 @@ export function CanvasStage() {
     if (activeLayer.locked) return;
     const point = screenToCanvas(e.clientX, e.clientY);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
+
+    // Manual line / arrow drawing
+    if (drawingLine) {
+      lineStartRef.current = point;
+      draggingRef.current = true;
+      setCursor('crosshair');
+      return;
+    }
+
+    if (selectedImage) {
+      const b = getObjectBounds(selectedImage);
+      const handle = hitResizeHandle(b, point);
+      if (handle) {
+        resizeHandleRef.current = handle;
+        resizeStartBoundsRef.current = { ...b };
+        resizeObjectIdRef.current = selectedImage.id;
+        historyPushedRef.current = false;
+        draggingRef.current = true;
+        setCursor(handleCursor(handle));
+        return;
+      }
+    }
 
     const hit = [...activeLayer.objects].reverse().find((o) => hitTest(o, point));
     if (hit) {
@@ -146,10 +228,13 @@ export function CanvasStage() {
           : [hit.id];
       dispatch({ type: 'SET_SELECTED', ids });
       moveOriginRef.current = point;
-      moveHistoryPushedRef.current = false;
-      drawingRef.current = true;
+      historyPushedRef.current = false;
+      draggingRef.current = true;
+      resizeHandleRef.current = null;
+      setCursor('move');
     } else {
       dispatch({ type: 'SET_SELECTED', ids: [] });
+      setCursor('default');
     }
   };
 
@@ -157,8 +242,65 @@ export function CanvasStage() {
     const point = screenToCanvas(e.clientX, e.clientY);
     setPointerInfo({ x: Math.round(point.x), y: Math.round(point.y) });
 
-    if (!drawingRef.current || !moveOriginRef.current || !selectedIds.length) return;
+    // Preview line while drawing
+    if (drawingLine && draggingRef.current && lineStartRef.current) {
+      const start = lineStartRef.current;
+      const lengthPx = Math.hypot(point.x - start.x, point.y - start.y);
+      const draft: Extract<CanvasObject, { type: 'line' | 'arrow' }> = {
+        id: 'preview',
+        type: tool === 'arrow' ? 'arrow' : 'line',
+        x1: start.x,
+        y1: start.y,
+        x2: point.x,
+        y2: point.y,
+        style: {
+          ...LINE_STROKE,
+          dash: isScaleTool ? [6, 4] : [],
+          color: isScaleTool ? '#b42318' : '#000000',
+        },
+        calibrate: isScaleTool,
+      };
+      const lengthMm = roundMm(lengthPxToMmScaled(lengthPx, layers, draft));
+      drawPreview({ ...draft, sizeMm: { w: lengthMm, h: 0 } });
+      return;
+    }
 
+    if (!draggingRef.current) {
+      if (drawingLine) {
+        setCursor('crosshair');
+        return;
+      }
+      if (selectedImage) {
+        const handle = hitResizeHandle(getObjectBounds(selectedImage), point);
+        setCursor(handle ? handleCursor(handle) : hitTest(selectedImage, point) ? 'move' : 'default');
+      } else {
+        setCursor('default');
+      }
+      return;
+    }
+
+    if (resizeHandleRef.current && resizeStartBoundsRef.current && resizeObjectIdRef.current) {
+      const current = activeLayer.objects.find((o) => o.id === resizeObjectIdRef.current);
+      if (current?.type === 'image') {
+        const next = resizeImageByHandle(
+          current,
+          resizeHandleRef.current,
+          point,
+          resizeStartBoundsRef.current,
+          true,
+        );
+        dispatch({
+          type: 'UPDATE_OBJECT',
+          id: current.id,
+          object: next,
+          pushHistory: !historyPushedRef.current,
+        });
+        historyPushedRef.current = true;
+      }
+      return;
+    }
+
+    if (!moveOriginRef.current || !selectedIds.length) return;
     const dx = point.x - moveOriginRef.current.x;
     const dy = point.y - moveOriginRef.current.y;
     if (dx || dy) {
@@ -166,17 +308,57 @@ export function CanvasStage() {
         type: 'MOVE_SELECTED',
         dx,
         dy,
-        pushHistory: !moveHistoryPushedRef.current,
+        pushHistory: !historyPushedRef.current,
       });
-      moveHistoryPushedRef.current = true;
+      historyPushedRef.current = true;
       moveOriginRef.current = point;
     }
   };
 
-  const onPointerUp = () => {
-    drawingRef.current = false;
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (drawingLine && lineStartRef.current) {
+      const start = lineStartRef.current;
+      const point = screenToCanvas(e.clientX, e.clientY);
+      const lengthPx = Math.hypot(point.x - start.x, point.y - start.y);
+      clearOverlay();
+      lineStartRef.current = null;
+      draggingRef.current = false;
+
+      if (lengthPx >= 2) {
+        const id = uid(tool === 'arrow' ? 'arrow' : 'line');
+        const draft: Extract<CanvasObject, { type: 'line' | 'arrow' }> = {
+          id,
+          type: tool === 'arrow' ? 'arrow' : 'line',
+          x1: start.x,
+          y1: start.y,
+          x2: point.x,
+          y2: point.y,
+          style: {
+            ...LINE_STROKE,
+            // Calibration lines are slightly dashed to distinguish the tool.
+            dash: isScaleTool ? [6, 4] : [],
+            color: isScaleTool ? '#b42318' : '#000000',
+          },
+          calibrate: isScaleTool,
+        };
+        // Use calibrated drawing scale when the line lies on a fitted image.
+        const lengthMm = roundMm(lengthPxToMmScaled(lengthPx, layers, draft));
+        const object: CanvasObject = {
+          ...draft,
+          sizeMm: { w: lengthMm, h: 0 },
+        };
+        dispatch({ type: 'ADD_OBJECT', object });
+        dispatch({ type: 'SET_SELECTED', ids: [id] });
+      }
+      return;
+    }
+
+    draggingRef.current = false;
     moveOriginRef.current = null;
-    moveHistoryPushedRef.current = false;
+    historyPushedRef.current = false;
+    resizeHandleRef.current = null;
+    resizeStartBoundsRef.current = null;
+    resizeObjectIdRef.current = null;
   };
 
   return (
@@ -187,15 +369,22 @@ export function CanvasStage() {
           className="stage-canvas"
           width={settings.width}
           height={settings.height}
-          style={{ cursor: 'default' }}
+          style={{ cursor }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         />
+        <canvas
+          ref={overlayRef}
+          className="stage-overlay"
+          width={settings.width}
+          height={settings.height}
+        />
       </div>
       <div className="pointer-badge">
         {pointerInfo.x}, {pointerInfo.y}
+        {isScaleTool ? ' · подгонка по линии' : drawingLine ? ' · рисуйте линию' : ''}
       </div>
     </div>
   );

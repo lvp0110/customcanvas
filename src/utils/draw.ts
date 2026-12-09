@@ -210,13 +210,16 @@ export function drawSizeLabel(
   if (!Number.isFinite(b.w) || !Number.isFinite(b.h)) return;
 
   const declared = 'sizeMm' in obj ? obj.sizeMm : undefined;
-  const label = declared
-    ? obj.type === 'line' || obj.type === 'arrow'
-      ? `${formatMm(Math.hypot(declared.w, declared.h))} мм`
-      : `${formatMm(declared.w)} × ${formatMm(declared.h)} мм`
-    : obj.type === 'line' || obj.type === 'arrow'
-      ? formatLengthMm(Math.hypot(b.w, b.h))
-      : formatSizeLabel(Math.max(b.w, 1), Math.max(b.h, 1));
+  const label = (() => {
+    if (obj.type === 'line' || obj.type === 'arrow') {
+      if (declared && declared.w > 0) return `${formatMm(declared.w)} мм`;
+      return formatLengthMm(Math.hypot(b.w, b.h));
+    }
+    if (declared && declared.w > 0 && declared.h > 0) {
+      return `${formatMm(declared.w)} × ${formatMm(declared.h)} мм`;
+    }
+    return formatSizeLabel(Math.max(b.w, 1), Math.max(b.h, 1));
+  })();
 
   const fontSize = Math.max(11, 12 / zoom);
   ctx.save();
@@ -320,6 +323,209 @@ export function hitTest(obj: CanvasObject, point: Point, padding = 6): boolean {
     point.y >= b.y - padding &&
     point.y <= b.y + b.h + padding
   );
+}
+
+export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+export const HANDLE_SIZE = 10;
+
+export function getResizeHandles(b: { x: number; y: number; w: number; h: number }): Record<
+  ResizeHandle,
+  Point
+> {
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  return {
+    nw: { x: b.x, y: b.y },
+    n: { x: cx, y: b.y },
+    ne: { x: b.x + b.w, y: b.y },
+    e: { x: b.x + b.w, y: cy },
+    se: { x: b.x + b.w, y: b.y + b.h },
+    s: { x: cx, y: b.y + b.h },
+    sw: { x: b.x, y: b.y + b.h },
+    w: { x: b.x, y: cy },
+  };
+}
+
+export function hitResizeHandle(
+  b: { x: number; y: number; w: number; h: number },
+  point: Point,
+  size = HANDLE_SIZE,
+): ResizeHandle | null {
+  const handles = getResizeHandles(b);
+  const half = size / 2 + 2;
+  for (const [name, p] of Object.entries(handles) as Array<[ResizeHandle, Point]>) {
+    if (
+      point.x >= p.x - half &&
+      point.x <= p.x + half &&
+      point.y >= p.y - half &&
+      point.y <= p.y + half
+    ) {
+      return name;
+    }
+  }
+  return null;
+}
+
+export function drawResizeHandles(
+  ctx: CanvasRenderingContext2D,
+  b: { x: number; y: number; w: number; h: number },
+) {
+  const handles = getResizeHandles(b);
+  const size = HANDLE_SIZE;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#2563eb';
+  ctx.fillStyle = '#ffffff';
+  for (const p of Object.values(handles)) {
+    ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+    ctx.strokeRect(p.x - size / 2, p.y - size / 2, size, size);
+  }
+  ctx.restore();
+}
+
+export function resizeImageByHandle(
+  img: Extract<CanvasObject, { type: 'image' }>,
+  handle: ResizeHandle,
+  point: Point,
+  start: { x: number; y: number; w: number; h: number },
+  keepAspect = true,
+): Extract<CanvasObject, { type: 'image' }> {
+  const minSize = 20;
+  let { x, y, w, h } = start;
+  const aspect = start.w / Math.max(1, start.h);
+  const right = start.x + start.w;
+  const bottom = start.y + start.h;
+
+  switch (handle) {
+    case 'nw': {
+      const nx = Math.min(point.x, right - minSize);
+      const ny = Math.min(point.y, bottom - minSize);
+      w = right - nx;
+      h = bottom - ny;
+      if (keepAspect) {
+        if (w / h > aspect) h = w / aspect;
+        else w = h * aspect;
+        x = right - w;
+        y = bottom - h;
+      } else {
+        x = nx;
+        y = ny;
+      }
+      break;
+    }
+    case 'ne': {
+      const ny = Math.min(point.y, bottom - minSize);
+      w = Math.max(minSize, point.x - start.x);
+      h = bottom - ny;
+      if (keepAspect) {
+        if (w / h > aspect) h = w / aspect;
+        else w = h * aspect;
+        y = bottom - h;
+      } else {
+        y = ny;
+      }
+      x = start.x;
+      break;
+    }
+    case 'sw': {
+      const nx = Math.min(point.x, right - minSize);
+      w = right - nx;
+      h = Math.max(minSize, point.y - start.y);
+      if (keepAspect) {
+        if (w / h > aspect) h = w / aspect;
+        else w = h * aspect;
+        x = right - w;
+      } else {
+        x = nx;
+      }
+      y = start.y;
+      break;
+    }
+    case 'se': {
+      w = Math.max(minSize, point.x - start.x);
+      h = Math.max(minSize, point.y - start.y);
+      if (keepAspect) {
+        if (w / h > aspect) h = w / aspect;
+        else w = h * aspect;
+      }
+      x = start.x;
+      y = start.y;
+      break;
+    }
+    case 'n': {
+      const ny = Math.min(point.y, bottom - minSize);
+      h = bottom - ny;
+      if (keepAspect) {
+        w = h * aspect;
+        x = start.x + (start.w - w) / 2;
+      } else {
+        x = start.x;
+        w = start.w;
+      }
+      y = bottom - h;
+      break;
+    }
+    case 's': {
+      h = Math.max(minSize, point.y - start.y);
+      if (keepAspect) {
+        w = h * aspect;
+        x = start.x + (start.w - w) / 2;
+      } else {
+        x = start.x;
+        w = start.w;
+      }
+      y = start.y;
+      break;
+    }
+    case 'w': {
+      const nx = Math.min(point.x, right - minSize);
+      w = right - nx;
+      if (keepAspect) {
+        h = w / aspect;
+        y = start.y + (start.h - h) / 2;
+      } else {
+        y = start.y;
+        h = start.h;
+      }
+      x = right - w;
+      break;
+    }
+    case 'e': {
+      w = Math.max(minSize, point.x - start.x);
+      if (keepAspect) {
+        h = w / aspect;
+        y = start.y + (start.h - h) / 2;
+      } else {
+        y = start.y;
+        h = start.h;
+      }
+      x = start.x;
+      break;
+    }
+  }
+
+  return { ...img, x, y, w: Math.max(minSize, w), h: Math.max(minSize, h) };
+}
+
+export function handleCursor(handle: ResizeHandle | null): string {
+  switch (handle) {
+    case 'nw':
+    case 'se':
+      return 'nwse-resize';
+    case 'ne':
+    case 'sw':
+      return 'nesw-resize';
+    case 'n':
+    case 's':
+      return 'ns-resize';
+    case 'e':
+    case 'w':
+      return 'ew-resize';
+    default:
+      return 'default';
+  }
 }
 
 export function moveObject(obj: CanvasObject, dx: number, dy: number): CanvasObject {

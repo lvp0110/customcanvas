@@ -1,4 +1,4 @@
-export type Tool = 'select';
+export type Tool = 'select' | 'line' | 'arrow' | 'scale';
 
 export interface Point {
   x: number;
@@ -43,6 +43,8 @@ export type CanvasObject =
       y2: number;
       style: StrokeStyle;
       sizeMm?: SizeMm;
+      /** Scale/calibration tool line — changes size with underlay images. */
+      calibrate?: boolean;
     }
   | {
       id: string;
@@ -75,6 +77,7 @@ export type CanvasObject =
       y2: number;
       style: StrokeStyle;
       sizeMm?: SizeMm;
+      calibrate?: boolean;
     }
   | {
       id: string;
@@ -104,6 +107,8 @@ export type CanvasObject =
       w: number;
       h: number;
       src: string;
+      /** Saved physical size after calibration / fit. */
+      sizeMm?: SizeMm;
     };
 
 export interface Layer {

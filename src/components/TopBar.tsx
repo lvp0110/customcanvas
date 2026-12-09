@@ -51,10 +51,11 @@ export function TopBar() {
         const scale = Math.min(1, maxW / img.width, maxH / img.height);
         const w = img.width * scale;
         const h = img.height * scale;
+        const id = uid('img');
         dispatch({
           type: 'ADD_OBJECT',
           object: {
-            id: uid('img'),
+            id,
             type: 'image',
             x: (state.settings.width - w) / 2,
             y: (state.settings.height - h) / 2,
@@ -63,6 +64,7 @@ export function TopBar() {
             src,
           },
         });
+        dispatch({ type: 'SET_SELECTED', ids: [id] });
       });
     };
     reader.readAsDataURL(file);

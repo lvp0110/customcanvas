@@ -18,7 +18,8 @@ import type {
 } from '../types';
 import { uid } from '../utils/id';
 import { moveObject } from '../utils/draw';
-import { scaleContentToFixedCanvas } from '../utils/layout';
+import { resizeLineWithUnderlayImages, scaleContentToFixedCanvas } from '../utils/layout';
+import { mmToPx } from '../utils/units';
 
 const MAX_HISTORY = 50;
 
@@ -97,6 +98,7 @@ type Action =
   | { type: 'ADD_OBJECT_AND_FIT'; object: CanvasObject }
   | { type: 'UPDATE_OBJECT'; id: string; object: CanvasObject; pushHistory?: boolean }
   | { type: 'UPDATE_OBJECT_AND_FIT'; id: string; object: CanvasObject }
+  | { type: 'RESIZE_LINE_WITH_IMAGES'; lineId: string; lengthMm: number }
   | { type: 'SET_CANVAS_VIEWPORT'; width: number; height: number }
   | { type: 'DELETE_SELECTED' }
   | { type: 'MOVE_SELECTED'; dx: number; dy: number; pushHistory?: boolean }
@@ -265,6 +267,19 @@ function reducer(state: StoreState, action: Action): StoreState {
         present.settings.height,
       );
       return withHistory(state, { ...withUpdate, layers }, true);
+    }
+    case 'RESIZE_LINE_WITH_IMAGES': {
+      const lengthMm = Math.max(0.1, action.lengthMm);
+      const layers = resizeLineWithUnderlayImages(
+        present.layers,
+        action.lineId,
+        mmToPx(lengthMm),
+        lengthMm,
+        present.settings.width,
+        present.settings.height,
+      );
+      if (!layers) return state;
+      return withHistory(state, { ...present, layers }, true);
     }
     case 'DELETE_SELECTED': {
       if (!present.selectedIds.length) return state;
