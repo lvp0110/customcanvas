@@ -6,6 +6,7 @@ import {
   drawLayer,
   drawObject,
   drawResizeHandles,
+  drawSectionCounts,
   drawSizeLabel,
   getObjectBounds,
   handleCursor,
@@ -155,6 +156,8 @@ export function CanvasStage() {
         drawSizeLabel(ctx, obj, 1);
       }
     }
+
+    drawSectionCounts(ctx, layers, settings.width);
 
     if (selectedIds.length) {
       const active = layers.find((l) => l.id === state.activeLayerId);

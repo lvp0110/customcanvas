@@ -64,6 +64,11 @@ export type CanvasObject =
       style: StrokeStyle;
       fill: FillStyle;
       sizeMm?: SizeMm;
+      /** Inner fill section — no size label, counted by size type on canvas. */
+      section?: boolean;
+      parentId?: string;
+      /** Preset key that created this section, e.g. "1200x600". */
+      sectionPreset?: string;
     }
   | {
       id: string;
@@ -75,6 +80,10 @@ export type CanvasObject =
       style: StrokeStyle;
       fill: FillStyle;
       sizeMm?: SizeMm;
+      /** Inner circular/elliptical section. */
+      section?: boolean;
+      parentId?: string;
+      sectionPreset?: string;
     }
   | {
       id: string;
@@ -156,6 +165,10 @@ export interface AppState {
   fontFamily: string;
   /** Sides for polygon draw tool. */
   polygonSides: number;
+  /** Inset from parent edge when placing sections, mm. */
+  sectionInsetMm: number;
+  /** Gap between neighboring sections, mm. */
+  sectionGapMm: number;
   settings: CanvasSettings;
   view: ViewState;
   recentColors: string[];

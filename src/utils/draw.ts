@@ -206,6 +206,9 @@ export function drawSizeLabel(
   zoom = 1,
 ) {
   if (obj.type === 'path' && obj.erase) return;
+  // Section cells: no individual size labels — counts are drawn separately.
+  if ((obj.type === 'rect' || obj.type === 'ellipse') && obj.section) return;
+
   const b = getObjectBounds(obj);
   if (!Number.isFinite(b.w) || !Number.isFinite(b.h)) return;
 
@@ -244,6 +247,90 @@ export function drawSizeLabel(
   ctx.fill();
   ctx.fillStyle = '#f4f7f4';
   ctx.fillText(label, tx, ty - padY);
+  ctx.restore();
+}
+
+export function countSectionsBySize(
+  layers: { objects: CanvasObject[]; visible?: boolean }[],
+): Array<{ w: number; h: number; count: number; circle: boolean }> {
+  const map = new Map<string, { w: number; h: number; count: number; circle: boolean }>();
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    for (const obj of layer.objects) {
+      if (
+        (obj.type !== 'rect' && obj.type !== 'ellipse') ||
+        !obj.section ||
+        !obj.sizeMm
+      ) {
+        continue;
+      }
+      const w = obj.sizeMm.w;
+      const h = obj.sizeMm.h;
+      if (w <= 0 || h <= 0) continue;
+      const circle = obj.type === 'ellipse';
+      const key = circle ? `d${w}` : `${w}×${h}`;
+      const prev = map.get(key);
+      if (prev) prev.count += 1;
+      else map.set(key, { w, h, count: 1, circle });
+    }
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h);
+}
+
+/** Legend on canvas: how many sections of each size type. */
+export function drawSectionCounts(
+  ctx: CanvasRenderingContext2D,
+  layers: { objects: CanvasObject[]; visible?: boolean }[],
+  canvasW: number,
+) {
+  const counts = countSectionsBySize(layers);
+  if (!counts.length) return;
+
+  const title = 'Секции';
+  const lines = counts.map((c) =>
+    c.circle
+      ? `Ø${formatMm(c.w)} — ${c.count} шт`
+      : `${formatMm(c.w)} × ${formatMm(c.h)} — ${c.count} шт`,
+  );
+  const fontSize = 12;
+  const titleSize = 11;
+  const padX = 12;
+  const padY = 10;
+  const lineGap = 4;
+
+  ctx.save();
+  ctx.font = `600 ${fontSize}px "DM Sans", sans-serif`;
+  let maxText = 0;
+  for (const line of lines) {
+    maxText = Math.max(maxText, ctx.measureText(line).width);
+  }
+  ctx.font = `600 ${titleSize}px "DM Sans", sans-serif`;
+  maxText = Math.max(maxText, ctx.measureText(title).width);
+
+  const boxW = maxText + padX * 2;
+  const boxH =
+    padY * 2 + titleSize + 6 + lines.length * fontSize + (lines.length - 1) * lineGap;
+  const boxX = Math.max(12, canvasW - boxW - 12);
+  const boxY = 12;
+
+  ctx.fillStyle = 'rgba(31, 42, 34, 0.9)';
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+  ctx.fill();
+
+  ctx.fillStyle = '#9db5a5';
+  ctx.font = `600 ${titleSize}px "DM Sans", sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(title, boxX + padX, boxY + padY);
+
+  ctx.fillStyle = '#f4f7f4';
+  ctx.font = `600 ${fontSize}px "DM Sans", sans-serif`;
+  let ty = boxY + padY + titleSize + 6;
+  for (const line of lines) {
+    ctx.fillText(line, boxX + padX, ty);
+    ty += fontSize + lineGap;
+  }
   ctx.restore();
 }
 

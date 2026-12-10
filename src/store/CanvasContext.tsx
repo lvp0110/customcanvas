@@ -26,6 +26,17 @@ import {
   resizeObjectKeepingCalibration,
   scaleContentToFixedCanvas,
 } from '../utils/layout';
+import {
+  canFillWithSections,
+  fillShapeWithSections,
+  findActiveSectionPreset,
+  isSectionOfParent,
+  parseSectionPreset,
+  sectionPresetKey,
+  shapeHasSectionPreset,
+  type CircleLayoutPrefer,
+  type SectionShape,
+} from '../utils/shapes';
 import { mmToPx } from '../utils/units';
 
 const MAX_HISTORY = 50;
@@ -68,6 +79,8 @@ function createInitialState(): AppState {
     fontSize: 24,
     fontFamily: 'DM Sans, sans-serif',
     polygonSides: 6,
+    sectionInsetMm: 0,
+    sectionGapMm: 0,
     settings: {
       width: 1280,
       height: 720,
@@ -96,6 +109,15 @@ type StoreState = {
 type Action =
   | { type: 'SET_TOOL'; tool: Tool }
   | { type: 'SET_POLYGON_SIDES'; sides: number }
+  | {
+      type: 'SET_SECTION_LAYOUT';
+      insetMm?: number;
+      gapMm?: number;
+      /** Rebuild sections for this parent after layout change. */
+      rebuildParentId?: string;
+      /** For circles: which field the user edited (even re-pack). */
+      circlePrefer?: CircleLayoutPrefer;
+    }
   | { type: 'SET_STROKE'; patch: Partial<StrokeStyle> }
   | { type: 'SET_FILL'; patch: Partial<FillStyle> }
   | { type: 'SET_FONT'; fontSize?: number; fontFamily?: string }
@@ -104,6 +126,13 @@ type Action =
   | { type: 'SET_ACTIVE_LAYER'; id: string }
   | { type: 'SET_SELECTED'; ids: string[] }
   | { type: 'ADD_OBJECT'; object: CanvasObject; pushHistory?: boolean }
+  | { type: 'ADD_OBJECTS'; objects: CanvasObject[] }
+  | {
+      type: 'TOGGLE_SHAPE_SECTIONS';
+      parentId: string;
+      sectionMm: { w: number; h: number };
+      sectionShape?: SectionShape;
+    }
   | { type: 'ADD_OBJECT_AND_FIT'; object: CanvasObject }
   | { type: 'UPDATE_OBJECT'; id: string; object: CanvasObject; pushHistory?: boolean }
   | { type: 'UPDATE_OBJECT_AND_FIT'; id: string; object: CanvasObject }
@@ -167,6 +196,68 @@ function reducer(state: StoreState, action: Action): StoreState {
           polygonSides: Math.max(3, Math.min(12, Math.round(action.sides))),
         },
       };
+    case 'SET_SECTION_LAYOUT': {
+      const insetMm =
+        action.insetMm !== undefined
+          ? Math.max(0, action.insetMm)
+          : present.sectionInsetMm;
+      const gapMm =
+        action.gapMm !== undefined
+          ? Math.max(0, action.gapMm)
+          : present.sectionGapMm;
+      let nextPresent: AppState = {
+        ...present,
+        sectionInsetMm: insetMm,
+        sectionGapMm: gapMm,
+      };
+
+      if (action.rebuildParentId) {
+        const active = nextPresent.layers.find(
+          (l) => l.id === nextPresent.activeLayerId,
+        );
+        const parent = active?.objects.find((o) => o.id === action.rebuildParentId);
+        const preset = active
+          ? findActiveSectionPreset(active.objects, action.rebuildParentId)
+          : null;
+        const sectionMm = preset ? parseSectionPreset(preset) : null;
+
+        if (active && parent && canFillWithSections(parent) && preset && sectionMm) {
+          const withoutOld = active.objects.filter(
+            (o) => !isSectionOfParent(o, action.rebuildParentId!),
+          );
+          const layersForFill = nextPresent.layers.map((l) =>
+            l.id === active.id ? { ...l, objects: withoutOld } : l,
+          );
+          const circlePrefer = action.circlePrefer ?? 'gap';
+          // Circles: keep diameter, redistribute evenly; update both fields from result.
+          const filled = fillShapeWithSections(
+            parent,
+            sectionMm,
+            layersForFill,
+            preset,
+            { insetMm, gapMm },
+            sectionMm.shape,
+            false,
+            circlePrefer,
+          );
+          nextPresent = {
+            ...nextPresent,
+            sectionInsetMm: filled.insetMm,
+            sectionGapMm: filled.gapMm,
+            layers: nextPresent.layers.map((l) =>
+              l.id === active.id
+                ? { ...l, objects: [...withoutOld, ...filled.objects] }
+                : l,
+            ),
+            selectedIds: [action.rebuildParentId],
+            tool: 'select',
+          };
+          return withHistory(state, nextPresent, true);
+        }
+      }
+
+      return { ...state, present: nextPresent };
+    }
     case 'SET_STROKE':
       return {
         ...state,
@@ -209,6 +300,95 @@ function reducer(state: StoreState, action: Action): StoreState {
         objects: [...layer.objects, action.object],
       }));
       return withHistory(state, next, action.pushHistory !== false);
+    }
+    case 'ADD_OBJECTS': {
+      if (!action.objects.length) return state;
+      const next = updateActiveLayer(present, (layer) => ({
+        ...layer,
+        objects: [...layer.objects, ...action.objects],
+      }));
+      return withHistory(
+        state,
+        {
+          ...next,
+          selectedIds: action.objects.map((o) => o.id),
+          tool: 'select',
+        },
+        true,
+      );
+    }
+    case 'TOGGLE_SHAPE_SECTIONS': {
+      const active = present.layers.find((l) => l.id === present.activeLayerId);
+      if (!active) return state;
+      const parent = active.objects.find((o) => o.id === action.parentId);
+      if (!parent || !canFillWithSections(parent)) return state;
+
+      const sectionShape = action.sectionShape ?? 'rect';
+      const preset = sectionPresetKey(
+        action.sectionMm.w,
+        action.sectionMm.h,
+        sectionShape,
+      );
+      const isOn = shapeHasSectionPreset(active.objects, action.parentId, preset);
+
+      if (isOn) {
+        // Turn off: remove this preset's sections for the parent.
+        const next = updateActiveLayer(present, (layer) => ({
+          ...layer,
+          objects: layer.objects.filter(
+            (o) =>
+              !(
+                isSectionOfParent(o, action.parentId) &&
+                'sectionPreset' in o &&
+                o.sectionPreset === preset
+              ),
+          ),
+        }));
+        return withHistory(
+          state,
+          { ...next, selectedIds: [action.parentId], tool: 'select' },
+          true,
+        );
+      }
+
+      // Turn on: replace any existing sections for this parent with the new preset.
+      const withoutOld = active.objects.filter(
+        (o) => !isSectionOfParent(o, action.parentId),
+      );
+      const layersForFill = present.layers.map((l) =>
+        l.id === active.id ? { ...l, objects: withoutOld } : l,
+      );
+      const filled = fillShapeWithSections(
+        parent,
+        action.sectionMm,
+        layersForFill,
+        preset,
+        {
+          insetMm: present.sectionInsetMm,
+          gapMm: present.sectionGapMm,
+        },
+        sectionShape,
+      );
+      if (!filled.objects.length) return state;
+
+      const next = updateActiveLayer(present, (layer) => ({
+        ...layer,
+        objects: [...withoutOld, ...filled.objects],
+      }));
+      return withHistory(
+        state,
+        {
+          ...next,
+          // Circles: show auto-computed inset/gap; rects keep user values.
+          sectionInsetMm:
+            sectionShape === 'circle' ? filled.insetMm : present.sectionInsetMm,
+          sectionGapMm:
+            sectionShape === 'circle' ? filled.gapMm : present.sectionGapMm,
+          selectedIds: [action.parentId],
+          tool: 'select',
+        },
+        true,
+      );
     }
     case 'ADD_OBJECT_AND_FIT': {
       // After line calibration the drawing scale is fixed — place the shape
