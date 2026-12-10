@@ -1,5 +1,5 @@
 import type { CanvasObject, Layer, Point } from '../types';
-import { getObjectBounds } from './draw';
+import { getObjectBounds, moveObject } from './draw';
 import { mmToPx, pxToMm, roundMm } from './units';
 
 export const CANVAS_PAD_PX = 48;
@@ -309,4 +309,207 @@ export function resizeLineWithUnderlayImages(
       }),
     };
   });
+}
+
+/**
+ * Lock underlay images after calibration: keep sizeMm, remove resize handles,
+ * drop temporary calibrate lines.
+ */
+export function applyScaleCalibration(
+  layers: Layer[],
+  lineId: string,
+): Layer[] | null {
+  let line: Extract<CanvasObject, { type: 'line' | 'arrow' }> | null = null;
+  for (const layer of layers) {
+    const found = layer.objects.find((o) => o.id === lineId);
+    if (found && (found.type === 'line' || found.type === 'arrow') && found.calibrate) {
+      line = found;
+      break;
+    }
+  }
+  if (!line) return null;
+
+  const underlayIds = new Set<string>();
+  for (const layer of layers) {
+    for (const obj of layer.objects) {
+      if (obj.type === 'image' && lineOverlapsImage(line, obj)) {
+        underlayIds.add(obj.id);
+      }
+    }
+  }
+  if (underlayIds.size === 0) return null;
+
+  return layers.map((layer) => ({
+    ...layer,
+    objects: layer.objects
+      .filter((obj) => obj.id !== lineId)
+      .map((obj) => {
+        if (obj.type === 'image' && underlayIds.has(obj.id)) {
+          return { ...obj, locked: true };
+        }
+        return obj;
+      }),
+  }));
+}
+
+/** Locked calibrated underlay image, if any. */
+export function findLockedScaleImage(
+  layers: Layer[],
+): Extract<CanvasObject, { type: 'image' }> | null {
+  for (const layer of layers) {
+    for (const obj of layer.objects) {
+      if (obj.type === 'image' && obj.locked && obj.sizeMm && imageMmPerPx(obj) != null) {
+        return obj;
+      }
+    }
+  }
+  return null;
+}
+
+export function hasLockedCalibration(layers: Layer[]): boolean {
+  return findLockedScaleImage(layers) != null;
+}
+
+/** Canvas px for a mm size using locked calibration, else 96 DPI. */
+export function sizeMmToPxCalibrated(
+  widthMm: number,
+  heightMm: number,
+  layers: Layer[],
+): { w: number; h: number } {
+  const img = findLockedScaleImage(layers);
+  const mpp = img ? imageMmPerPx(img) : null;
+  if (mpp != null && mpp > 0) {
+    return {
+      w: Math.max(1, widthMm / mpp),
+      h: Math.max(1, heightMm / mpp),
+    };
+  }
+  return naturalSizePx(widthMm, heightMm);
+}
+
+/** mm size from canvas px using locked calibration, else 96 DPI. */
+export function pxSizeToMmCalibrated(
+  widthPx: number,
+  heightPx: number,
+  layers: Layer[],
+): { w: number; h: number } {
+  const img = findLockedScaleImage(layers);
+  const mpp = img ? imageMmPerPx(img) : null;
+  if (mpp != null && mpp > 0) {
+    return {
+      w: roundMm(Math.abs(widthPx) * mpp),
+      h: roundMm(Math.abs(heightPx) * mpp),
+    };
+  }
+  return {
+    w: roundMm(pxToMm(Math.abs(widthPx))),
+    h: roundMm(pxToMm(Math.abs(heightPx))),
+  };
+}
+
+function scaleObjectToSize(
+  obj: CanvasObject,
+  targetW: number,
+  targetH: number,
+): CanvasObject {
+  const b = getObjectBounds(obj);
+  const sx = b.w !== 0 ? targetW / Math.abs(b.w) : 1;
+  const sy = b.h !== 0 ? targetH / Math.abs(b.h) : sx;
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+
+  switch (obj.type) {
+    case 'rect':
+    case 'ellipse':
+    case 'image':
+      return {
+        ...obj,
+        x: cx - targetW / 2,
+        y: cy - targetH / 2,
+        w: targetW,
+        h: targetH,
+      };
+    case 'polygon':
+    case 'path':
+      return {
+        ...obj,
+        points: obj.points.map((p) => ({
+          x: cx + (p.x - cx) * sx,
+          y: cy + (p.y - cy) * sy,
+        })),
+      };
+    case 'line':
+    case 'arrow': {
+      const len = Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1) || 1;
+      const scale = targetW / len;
+      return {
+        ...obj,
+        x2: obj.x1 + (obj.x2 - obj.x1) * scale,
+        y2: obj.y1 + (obj.y2 - obj.y1) * scale,
+      };
+    }
+    case 'text':
+      return { ...obj, fontSize: Math.max(8, obj.fontSize * sx) };
+    default:
+      return obj;
+  }
+}
+
+/**
+ * Size object by its sizeMm in the locked drawing scale and center it on the
+ * calibrated image — without rescaling existing content.
+ */
+export function prepareObjectForCalibratedCanvas(
+  object: CanvasObject,
+  layers: Layer[],
+): CanvasObject {
+  const img = findLockedScaleImage(layers);
+  if (!img) return object;
+
+  const mpp = imageMmPerPx(img);
+  if (mpp == null || mpp <= 0) return object;
+
+  let next = object;
+  if ('sizeMm' in object && object.sizeMm && object.sizeMm.w > 0) {
+    if (object.type === 'line' || object.type === 'arrow') {
+      next = scaleObjectToSize(object, object.sizeMm.w / mpp, 0);
+    } else if (object.sizeMm.h > 0) {
+      next = scaleObjectToSize(
+        object,
+        object.sizeMm.w / mpp,
+        object.sizeMm.h / mpp,
+      );
+    }
+  }
+
+  const ib = getObjectBounds(img);
+  const cx = ib.x + ib.w / 2;
+  const cy = ib.y + ib.h / 2;
+  const nb = getObjectBounds(next);
+  return moveObject(next, cx - (nb.x + nb.w / 2), cy - (nb.y + nb.h / 2));
+}
+
+/**
+ * Resize selected object to sizeMm using locked calibration, keep center.
+ * Does not rescale the underlay image.
+ */
+export function resizeObjectKeepingCalibration(
+  object: CanvasObject,
+  layers: Layer[],
+): CanvasObject {
+  const img = findLockedScaleImage(layers);
+  if (!img) return object;
+  const mpp = imageMmPerPx(img);
+  if (mpp == null || mpp <= 0) return object;
+  if (!('sizeMm' in object) || !object.sizeMm || object.sizeMm.w <= 0) return object;
+
+  if (object.type === 'line' || object.type === 'arrow') {
+    return scaleObjectToSize(object, object.sizeMm.w / mpp, 0);
+  }
+  if (object.sizeMm.h <= 0) return object;
+  return scaleObjectToSize(
+    object,
+    object.sizeMm.w / mpp,
+    object.sizeMm.h / mpp,
+  );
 }

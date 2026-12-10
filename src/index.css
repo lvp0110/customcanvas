@@ -322,6 +322,27 @@ button {
   background: linear-gradient(180deg, #fbfcfb 0%, var(--panel) 100%);
 }
 
+.scale-line-panel {
+  background: var(--panel);
+}
+
+.scale-tool-btn {
+  width: 100%;
+}
+
+.scale-apply-btn {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.scale-apply-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .shape-kind-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -370,6 +391,38 @@ button {
 
 .primary-btn:hover {
   filter: brightness(1.05);
+}
+
+.secondary-btn {
+  width: 100%;
+  height: 38px;
+  margin-top: 4px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: white;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.secondary-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.panel-hint {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .panel-title.spaced {

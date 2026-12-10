@@ -18,7 +18,14 @@ import type {
 } from '../types';
 import { uid } from '../utils/id';
 import { moveObject } from '../utils/draw';
-import { resizeLineWithUnderlayImages, scaleContentToFixedCanvas } from '../utils/layout';
+import {
+  applyScaleCalibration,
+  hasLockedCalibration,
+  prepareObjectForCalibratedCanvas,
+  resizeLineWithUnderlayImages,
+  resizeObjectKeepingCalibration,
+  scaleContentToFixedCanvas,
+} from '../utils/layout';
 import { mmToPx } from '../utils/units';
 
 const MAX_HISTORY = 50;
@@ -60,6 +67,7 @@ function createInitialState(): AppState {
     fill: defaultFill,
     fontSize: 24,
     fontFamily: 'DM Sans, sans-serif',
+    polygonSides: 6,
     settings: {
       width: 1280,
       height: 720,
@@ -87,6 +95,7 @@ type StoreState = {
 
 type Action =
   | { type: 'SET_TOOL'; tool: Tool }
+  | { type: 'SET_POLYGON_SIDES'; sides: number }
   | { type: 'SET_STROKE'; patch: Partial<StrokeStyle> }
   | { type: 'SET_FILL'; patch: Partial<FillStyle> }
   | { type: 'SET_FONT'; fontSize?: number; fontFamily?: string }
@@ -99,6 +108,7 @@ type Action =
   | { type: 'UPDATE_OBJECT'; id: string; object: CanvasObject; pushHistory?: boolean }
   | { type: 'UPDATE_OBJECT_AND_FIT'; id: string; object: CanvasObject }
   | { type: 'RESIZE_LINE_WITH_IMAGES'; lineId: string; lengthMm: number }
+  | { type: 'APPLY_SCALE_CALIBRATION'; lineId: string; lengthMm: number }
   | { type: 'SET_CANVAS_VIEWPORT'; width: number; height: number }
   | { type: 'DELETE_SELECTED' }
   | { type: 'MOVE_SELECTED'; dx: number; dy: number; pushHistory?: boolean }
@@ -149,6 +159,14 @@ function reducer(state: StoreState, action: Action): StoreState {
   switch (action.type) {
     case 'SET_TOOL':
       return { ...state, present: { ...present, tool: action.tool } };
+    case 'SET_POLYGON_SIDES':
+      return {
+        ...state,
+        present: {
+          ...present,
+          polygonSides: Math.max(3, Math.min(12, Math.round(action.sides))),
+        },
+      };
     case 'SET_STROKE':
       return {
         ...state,
@@ -193,6 +211,24 @@ function reducer(state: StoreState, action: Action): StoreState {
       return withHistory(state, next, action.pushHistory !== false);
     }
     case 'ADD_OBJECT_AND_FIT': {
+      // After line calibration the drawing scale is fixed — place the shape
+      // in that scale and do not refit/rescale the locked underlay image.
+      if (hasLockedCalibration(present.layers)) {
+        const object = prepareObjectForCalibratedCanvas(
+          action.object,
+          present.layers,
+        );
+        const next = updateActiveLayer(present, (layer) => ({
+          ...layer,
+          objects: [...layer.objects, object],
+        }));
+        return withHistory(
+          state,
+          { ...next, selectedIds: [], tool: 'select' },
+          true,
+        );
+      }
+
       const withObject = updateActiveLayer(present, (layer) => ({
         ...layer,
         objects: [...layer.objects, action.object],
@@ -219,6 +255,20 @@ function reducer(state: StoreState, action: Action): StoreState {
         action.height === present.settings.height
       ) {
         return state;
+      }
+      // Keep calibrated drawing size fixed — only update the viewport box.
+      if (hasLockedCalibration(present.layers)) {
+        return {
+          ...state,
+          present: {
+            ...present,
+            settings: {
+              ...present.settings,
+              width: action.width,
+              height: action.height,
+            },
+          },
+        };
       }
       const layers = scaleContentToFixedCanvas(
         present.layers,
@@ -252,6 +302,23 @@ function reducer(state: StoreState, action: Action): StoreState {
       return withHistory(state, next, action.pushHistory === true);
     }
     case 'UPDATE_OBJECT_AND_FIT': {
+      if (hasLockedCalibration(present.layers)) {
+        const object = resizeObjectKeepingCalibration(
+          action.object,
+          present.layers,
+        );
+        const next = {
+          ...present,
+          layers: present.layers.map((layer) => ({
+            ...layer,
+            objects: layer.objects.map((o) =>
+              o.id === action.id ? object : o,
+            ),
+          })),
+        };
+        return withHistory(state, next, true);
+      }
+
       const withUpdate = {
         ...present,
         layers: present.layers.map((layer) => ({
@@ -280,6 +347,30 @@ function reducer(state: StoreState, action: Action): StoreState {
       );
       if (!layers) return state;
       return withHistory(state, { ...present, layers }, true);
+    }
+    case 'APPLY_SCALE_CALIBRATION': {
+      const lengthMm = Math.max(0.1, action.lengthMm);
+      const scaled = resizeLineWithUnderlayImages(
+        present.layers,
+        action.lineId,
+        mmToPx(lengthMm),
+        lengthMm,
+        present.settings.width,
+        present.settings.height,
+      );
+      if (!scaled) return state;
+      const layers = applyScaleCalibration(scaled, action.lineId);
+      if (!layers) return state;
+      return withHistory(
+        state,
+        {
+          ...present,
+          layers,
+          selectedIds: [],
+          tool: 'select',
+        },
+        true,
+      );
     }
     case 'DELETE_SELECTED': {
       if (!present.selectedIds.length) return state;

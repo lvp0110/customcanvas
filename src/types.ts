@@ -1,4 +1,12 @@
-export type Tool = 'select' | 'line' | 'arrow' | 'scale';
+export type Tool =
+  | 'select'
+  | 'line'
+  | 'arrow'
+  | 'scale'
+  | 'rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'polygon';
 
 export interface Point {
   x: number;
@@ -109,6 +117,8 @@ export type CanvasObject =
       src: string;
       /** Saved physical size after calibration / fit. */
       sizeMm?: SizeMm;
+      /** After «Применить»: size fixed, no resize handles. */
+      locked?: boolean;
     };
 
 export interface Layer {
@@ -144,6 +154,8 @@ export interface AppState {
   fill: FillStyle;
   fontSize: number;
   fontFamily: string;
+  /** Sides for polygon draw tool. */
+  polygonSides: number;
   settings: CanvasSettings;
   view: ViewState;
   recentColors: string[];

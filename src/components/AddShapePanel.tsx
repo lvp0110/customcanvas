@@ -1,33 +1,23 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Circle, Hexagon, Minus, Ruler, Square, Triangle, ArrowUpRight } from 'lucide-react';
+import { Circle, Hexagon, Minus, Square, Triangle, ArrowUpRight } from 'lucide-react';
 import { useCanvas } from '../store/CanvasContext';
-import type { CanvasObject, FillStyle, StrokeStyle } from '../types';
-import { uid } from '../utils/id';
+import type { CanvasObject, Tool } from '../types';
 import { getObjectBounds } from '../utils/draw';
 import {
   lengthMmToPxScaled,
   lengthPxToMmScaled,
-  lineOverlapsImage,
-  naturalSizePx,
+  pxSizeToMmCalibrated,
+  sizeMmToPxCalibrated,
 } from '../utils/layout';
-import { pxToMm, roundMm } from '../utils/units';
+import {
+  buildShapeFromBounds,
+  regularPolygon,
+  trianglePoints,
+  type DrawShapeKind,
+} from '../utils/shapes';
+import { roundMm } from '../utils/units';
 
-const SHAPE_STROKE: StrokeStyle = {
-  color: '#000000',
-  width: 1,
-  opacity: 1,
-  lineCap: 'butt',
-  lineJoin: 'miter',
-  dash: [],
-};
-
-const SHAPE_FILL: FillStyle = {
-  color: '#000000',
-  opacity: 1,
-  enabled: false,
-};
-
-type ShapeKind = 'rect' | 'ellipse' | 'triangle' | 'polygon' | 'line' | 'arrow';
+type ShapeKind = DrawShapeKind | 'line' | 'arrow';
 
 const SHAPES: { id: ShapeKind; label: string; icon: ReactNode }[] = [
   { id: 'rect', label: 'Прямоугольник', icon: <Square size={16} /> },
@@ -38,41 +28,37 @@ const SHAPES: { id: ShapeKind; label: string; icon: ReactNode }[] = [
   { id: 'arrow', label: 'Стрелка', icon: <ArrowUpRight size={16} /> },
 ];
 
-function regularPolygon(cx: number, cy: number, w: number, h: number, sides: number) {
-  const rx = w / 2;
-  const ry = h / 2;
-  const points = [];
-  for (let i = 0; i < sides; i++) {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
-    points.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
-  }
-  return points;
-}
-
-function trianglePoints(x: number, y: number, w: number, h: number) {
-  return [
-    { x: x + w / 2, y },
-    { x: x + w, y: y + h },
-    { x: x, y: y + h },
-  ];
-}
-
 function lineLengthPx(obj: Extract<CanvasObject, { type: 'line' | 'arrow' }>) {
   return Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1);
 }
 
+function isShapeKind(tool: Tool): tool is DrawShapeKind {
+  return tool === 'rect' || tool === 'ellipse' || tool === 'triangle' || tool === 'polygon';
+}
+
 export function AddShapePanel() {
   const { state, activeLayer, dispatch } = useCanvas();
-  const { settings, selectedIds, tool } = state;
+  const { settings, selectedIds, tool, polygonSides, layers } = state;
 
-  const [kind, setKind] = useState<ShapeKind>('rect');
   const [widthMm, setWidthMm] = useState<number | ''>('');
   const [heightMm, setHeightMm] = useState<number | ''>('');
   const [lineLengthMm, setLineLengthMm] = useState<number | ''>('');
-  const [sides, setSides] = useState(6);
+
+  const kind: ShapeKind = (() => {
+    if (
+      tool === 'line' ||
+      tool === 'arrow' ||
+      tool === 'rect' ||
+      tool === 'ellipse' ||
+      tool === 'triangle' ||
+      tool === 'polygon'
+    ) {
+      return tool;
+    }
+    return 'rect';
+  })();
 
   const isLineTool = kind === 'line' || kind === 'arrow';
-  const isScaleTool = tool === 'scale';
 
   const selected = useMemo(() => {
     if (selectedIds.length !== 1) return null;
@@ -83,107 +69,64 @@ export function AddShapePanel() {
   const selectedIsLine = selected?.type === 'line' || selected?.type === 'arrow';
   const selectedIsCalibrate =
     selectedIsLine && selected && 'calibrate' in selected && !!selected.calibrate;
+  const selectedIsEditableShape =
+    !!selected &&
+    !!selectedBounds &&
+    selected.type !== 'image' &&
+    selected.type !== 'path' &&
+    selected.type !== 'text' &&
+    !selectedIsCalibrate;
 
-  // Sync line length field from selection / drawing
+  // Sync size fields from selection
   useEffect(() => {
-    if (selectedIsLine && selected && (selected.type === 'line' || selected.type === 'arrow')) {
+    if (
+      selectedIsLine &&
+      selected &&
+      (selected.type === 'line' || selected.type === 'arrow') &&
+      !selected.calibrate
+    ) {
       const len =
         selected.sizeMm?.w && selected.sizeMm.w > 0
           ? selected.sizeMm.w
-          : lengthPxToMmScaled(lineLengthPx(selected), state.layers, selected);
+          : lengthPxToMmScaled(lineLengthPx(selected), layers, selected);
       setLineLengthMm(roundMm(len));
+      setWidthMm('');
+      setHeightMm('');
       return;
     }
-    if (!isLineTool && !isScaleTool) setLineLengthMm('');
-  }, [selected, selectedIsLine, isLineTool, isScaleTool, selectedIds, state.layers]);
+
+    if (
+      selected &&
+      selectedBounds &&
+      !selectedIsLine &&
+      selected.type !== 'image' &&
+      selected.type !== 'path' &&
+      selected.type !== 'text'
+    ) {
+      const fromDeclared =
+        'sizeMm' in selected && selected.sizeMm && selected.sizeMm.w > 0 && selected.sizeMm.h > 0
+          ? { w: selected.sizeMm.w, h: selected.sizeMm.h }
+          : pxSizeToMmCalibrated(selectedBounds.w, selectedBounds.h, layers);
+      setWidthMm(roundMm(fromDeclared.w));
+      setHeightMm(roundMm(fromDeclared.h));
+      setLineLengthMm('');
+      return;
+    }
+
+    if (isLineTool) {
+      setWidthMm('');
+      setHeightMm('');
+    } else {
+      setLineLengthMm('');
+    }
+  }, [selected, selectedIsLine, selectedBounds, isLineTool, selectedIds, layers]);
 
   const selectKind = (next: ShapeKind) => {
-    setKind(next);
-    if (next === 'line' || next === 'arrow') {
-      dispatch({ type: 'SET_TOOL', tool: next });
-      dispatch({ type: 'SET_SELECTED', ids: [] });
-    } else {
-      dispatch({ type: 'SET_TOOL', tool: 'select' });
-    }
-  };
-
-  const selectScaleTool = () => {
-    dispatch({ type: 'SET_TOOL', tool: 'scale' });
+    dispatch({ type: 'SET_TOOL', tool: next });
     dispatch({ type: 'SET_SELECTED', ids: [] });
+    setWidthMm('');
+    setHeightMm('');
     setLineLengthMm('');
-  };
-
-  const buildObject = (): CanvasObject | null => {
-    if (widthMm === '' || heightMm === '' || widthMm <= 0 || heightMm <= 0) {
-      return null;
-    }
-    const { w, h } = naturalSizePx(widthMm, heightMm);
-    const sizeMm = { w: widthMm, h: heightMm };
-    const style = { ...SHAPE_STROKE };
-    const fillStyle = { ...SHAPE_FILL };
-
-    switch (kind) {
-      case 'rect':
-        return {
-          id: uid('rect'),
-          type: 'rect',
-          x: 0,
-          y: 0,
-          w,
-          h,
-          style,
-          fill: fillStyle,
-          sizeMm,
-        };
-      case 'ellipse':
-        return {
-          id: uid('ellipse'),
-          type: 'ellipse',
-          x: 0,
-          y: 0,
-          w,
-          h,
-          style,
-          fill: fillStyle,
-          sizeMm,
-        };
-      case 'triangle':
-        return {
-          id: uid('poly'),
-          type: 'polygon',
-          points: trianglePoints(0, 0, w, h),
-          style,
-          fill: fillStyle,
-          closed: true,
-          sizeMm,
-        };
-      case 'polygon':
-        return {
-          id: uid('poly'),
-          type: 'polygon',
-          points: regularPolygon(w / 2, h / 2, w, h, Math.max(3, sides)),
-          style,
-          fill: fillStyle,
-          closed: true,
-          sizeMm,
-        };
-      default:
-        return null;
-    }
-  };
-
-  const addShape = () => {
-    if (activeLayer.locked) {
-      alert('Активный слой заблокирован');
-      return;
-    }
-    if (widthMm === '' || heightMm === '') {
-      alert('Укажите ширину и высоту');
-      return;
-    }
-    const object = buildObject();
-    if (!object) return;
-    dispatch({ type: 'ADD_OBJECT_AND_FIT', object });
   };
 
   const updateSelectedSizeMm = (next: { wMm?: number; hMm?: number }) => {
@@ -192,29 +135,33 @@ export function AddShapePanel() {
 
     const wMm =
       next.wMm ??
-      ('sizeMm' in selected && selected.sizeMm ? selected.sizeMm.w : pxToMm(selectedBounds.w));
+      ('sizeMm' in selected && selected.sizeMm ? selected.sizeMm.w : widthMm || 0.1);
     const hMm =
       next.hMm ??
-      ('sizeMm' in selected && selected.sizeMm ? selected.sizeMm.h : pxToMm(selectedBounds.h));
-    const { w: nw, h: nh } = naturalSizePx(wMm, hMm);
+      ('sizeMm' in selected && selected.sizeMm ? selected.sizeMm.h : heightMm || 0.1);
+    if (typeof wMm !== 'number' || typeof hMm !== 'number') return;
+
+    const { w: nw, h: nh } = sizeMmToPxCalibrated(wMm, hMm, layers);
     const sizeMm = { w: wMm, h: hMm };
+    const cx = selectedBounds.x + selectedBounds.w / 2;
+    const cy = selectedBounds.y + selectedBounds.h / 2;
 
     let updated: CanvasObject = selected;
 
-    if (selected.type === 'rect' || selected.type === 'ellipse' || selected.type === 'image') {
+    if (selected.type === 'rect' || selected.type === 'ellipse') {
       updated = {
         ...selected,
-        x: 0,
-        y: 0,
+        x: cx - nw / 2,
+        y: cy - nh / 2,
         w: nw,
         h: nh,
-        ...(selected.type !== 'image' ? { sizeMm } : {}),
+        sizeMm,
       };
     } else if (selected.type === 'polygon') {
       const points =
         selected.points.length === 3
-          ? trianglePoints(0, 0, nw, nh)
-          : regularPolygon(nw / 2, nh / 2, nw, nh, Math.max(3, selected.points.length));
+          ? trianglePoints(cx - nw / 2, cy - nh / 2, nw, nh)
+          : regularPolygon(cx, cy, nw, nh, Math.max(3, selected.points.length));
       updated = { ...selected, points, sizeMm };
     }
 
@@ -223,24 +170,12 @@ export function AddShapePanel() {
 
   const updateLineLength = (lengthMm: number) => {
     if (!selected || (selected.type !== 'line' && selected.type !== 'arrow')) return;
+    if (selected.calibrate) return;
+
     const len = Math.max(0.1, lengthMm);
     setLineLengthMm(roundMm(len));
 
-    // Calibration tool: scale the drawing by the line reference (not the line by the drawing).
-    if (selected.calibrate && (selected.type === 'line' || selected.type === 'arrow')) {
-      const hasImageUnder = activeLayer.objects.some(
-        (o) => o.type === 'image' && lineOverlapsImage(selected, o),
-      );
-      if (!hasImageUnder) {
-        alert('Проведите линию поверх загруженного рисунка');
-        return;
-      }
-      dispatch({ type: 'RESIZE_LINE_WITH_IMAGES', lineId: selected.id, lengthMm: len });
-      return;
-    }
-
-    // Ordinary line: change length in drawing scale (calibrated if on image).
-    const targetPx = lengthMmToPxScaled(len, state.layers, selected);
+    const targetPx = lengthMmToPxScaled(len, layers, selected);
     const dx = selected.x2 - selected.x1;
     const dy = selected.y2 - selected.y1;
     const current = Math.hypot(dx, dy) || 1;
@@ -258,15 +193,41 @@ export function AddShapePanel() {
     });
   };
 
+  const addByExactSize = () => {
+    if (activeLayer.locked) {
+      alert('Активный слой заблокирован');
+      return;
+    }
+    if (widthMm === '' || heightMm === '' || widthMm <= 0 || heightMm <= 0) {
+      alert('Укажите ширину и высоту');
+      return;
+    }
+    if (!isShapeKind(kind)) return;
+
+    const { w, h } = sizeMmToPxCalibrated(widthMm, heightMm, layers);
+    const object = buildShapeFromBounds(
+      kind,
+      { x: 0, y: 0, w, h },
+      { w: widthMm, h: heightMm },
+      { sides: polygonSides },
+    );
+    dispatch({ type: 'ADD_OBJECT_AND_FIT', object });
+  };
+
+  const drawingActive =
+    tool === kind &&
+    (tool === 'line' ||
+      tool === 'arrow' ||
+      tool === 'rect' ||
+      tool === 'ellipse' ||
+      tool === 'triangle' ||
+      tool === 'polygon');
+
   return (
     <section className="panel add-shape-panel">
       <h2 className="panel-title">Добавить фигуру</h2>
       <p className="panel-lead">
-        {isScaleTool
-          ? 'Подгонка: линия — эталон. Задайте её реальный размер — масштабируется рисунок под линию, пропорции сохраняются.'
-          : isLineTool
-            ? 'Проведите линию на холсте — направление задаёте вручную, длина появится в поле ниже.'
-            : 'Холст на весь экран. Фигура по центру; размер задаётся в мм.'}
+        Выберите фигуру и нарисуйте её на холсте. Размер появится в полях — его можно изменить.
       </p>
 
       <div className="shape-kind-grid">
@@ -274,7 +235,7 @@ export function AddShapePanel() {
           <button
             key={s.id}
             type="button"
-            className={`shape-kind-btn ${!isScaleTool && (kind === s.id || tool === s.id) ? 'active' : ''}`}
+            className={`shape-kind-btn ${tool === s.id ? 'active' : ''}`}
             onClick={() => selectKind(s.id)}
             title={s.label}
           >
@@ -282,39 +243,32 @@ export function AddShapePanel() {
             <span>{s.label}</span>
           </button>
         ))}
-        <button
-          type="button"
-          className={`shape-kind-btn ${isScaleTool ? 'active' : ''}`}
-          onClick={selectScaleTool}
-          title="Подгонка по линии"
-        >
-          <Ruler size={16} />
-          <span>Подгонка по линии</span>
-        </button>
       </div>
 
-      {isScaleTool || (selectedIsCalibrate && selectedIsLine) ? (
+      {drawingActive && (
+        <p className="panel-hint">
+          {isLineTool
+            ? 'Проведите линию на холсте'
+            : 'Тяните мышью рамку на холсте'}
+        </p>
+      )}
+
+      {kind === 'polygon' && (
         <div className="field">
-          <label>Реальный размер, мм</label>
+          <label>Число сторон: {polygonSides}</label>
           <input
-            type="number"
-            min={0.1}
-            step={0.1}
-            value={lineLengthMm}
-            placeholder="проведите линию по рисунку"
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === '') {
-                setLineLengthMm('');
-                return;
-              }
-              const n = Math.max(0.1, Number(v) || 0.1);
-              if (selectedIsCalibrate) updateLineLength(n);
-              else setLineLengthMm(n);
-            }}
+            type="range"
+            min={3}
+            max={12}
+            value={polygonSides}
+            onChange={(e) =>
+              dispatch({ type: 'SET_POLYGON_SIDES', sides: Number(e.target.value) })
+            }
           />
         </div>
-      ) : isLineTool ? (
+      )}
+
+      {isLineTool ? (
         <div className="field">
           <label>Размер линии, мм</label>
           <input
@@ -344,10 +298,18 @@ export function AddShapePanel() {
               min={0.1}
               step={0.1}
               value={widthMm}
-              placeholder="мм"
+              placeholder="нарисуйте на холсте"
               onChange={(e) => {
                 const v = e.target.value;
-                setWidthMm(v === '' ? '' : Math.max(0.1, Number(v) || 0.1));
+                if (v === '') {
+                  setWidthMm('');
+                  return;
+                }
+                const n = Math.max(0.1, Number(v) || 0.1);
+                setWidthMm(n);
+                if (selectedIsEditableShape && !selectedIsLine) {
+                  updateSelectedSizeMm({ wMm: n });
+                }
               }}
             />
           </div>
@@ -358,74 +320,36 @@ export function AddShapePanel() {
               min={0.1}
               step={0.1}
               value={heightMm}
-              placeholder="мм"
+              placeholder="нарисуйте на холсте"
               onChange={(e) => {
                 const v = e.target.value;
-                setHeightMm(v === '' ? '' : Math.max(0.1, Number(v) || 0.1));
+                if (v === '') {
+                  setHeightMm('');
+                  return;
+                }
+                const n = Math.max(0.1, Number(v) || 0.1);
+                setHeightMm(n);
+                if (selectedIsEditableShape && !selectedIsLine) {
+                  updateSelectedSizeMm({ hMm: n });
+                }
               }}
             />
           </div>
 
-          {kind === 'polygon' && (
-            <div className="field">
-              <label>Число сторон: {sides}</label>
-              <input
-                type="range"
-                min={3}
-                max={12}
-                value={sides}
-                onChange={(e) => setSides(Number(e.target.value))}
-              />
-            </div>
-          )}
-
-          <button type="button" className="primary-btn" onClick={addShape}>
-            Добавить на холст
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={addByExactSize}
+            disabled={widthMm === '' || heightMm === ''}
+          >
+            Добавить по размеру
           </button>
         </>
       )}
 
       <p className="panel-lead" style={{ marginTop: 12, marginBottom: 0 }}>
-        Область холста: {settings.width}×{settings.height} px (на весь экран)
+        Область холста: {settings.width}×{settings.height} px
       </p>
-
-      {selected && selectedBounds && !selectedIsLine && selected.type !== 'image' && (
-        <>
-          <h2 className="panel-title spaced">Размер выделенного</h2>
-          <div className="field">
-            <label>Ширина, мм</label>
-            <input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={
-                'sizeMm' in selected && selected.sizeMm
-                  ? roundMm(selected.sizeMm.w)
-                  : roundMm(pxToMm(selectedBounds.w)) || 0.1
-              }
-              onChange={(e) =>
-                updateSelectedSizeMm({ wMm: Math.max(0.1, Number(e.target.value) || 0.1) })
-              }
-            />
-          </div>
-          <div className="field">
-            <label>Высота, мм</label>
-            <input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={
-                'sizeMm' in selected && selected.sizeMm
-                  ? roundMm(selected.sizeMm.h)
-                  : roundMm(pxToMm(selectedBounds.h)) || 0.1
-              }
-              onChange={(e) =>
-                updateSelectedSizeMm({ hMm: Math.max(0.1, Number(e.target.value) || 0.1) })
-              }
-            />
-          </div>
-        </>
-      )}
     </section>
   );
 }
