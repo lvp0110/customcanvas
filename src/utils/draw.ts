@@ -643,6 +643,63 @@ export function snapPoint(point: Point, gridSize: number, enabled: boolean): Poi
   };
 }
 
+/** Canvas-pixel radius for snapping line ends to existing endpoints. */
+export const ENDPOINT_SNAP_PX = 14;
+
+/** Collect start/end points of lines and arrows for endpoint snapping. */
+export function collectLineEndpoints(
+  layers: { objects: CanvasObject[] }[],
+  extra: Point[] = [],
+): Point[] {
+  const pts: Point[] = [...extra];
+  for (const layer of layers) {
+    for (const obj of layer.objects) {
+      if (obj.type === 'line' || obj.type === 'arrow') {
+        pts.push({ x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 });
+      }
+    }
+  }
+  return pts;
+}
+
+/** Nearest candidate within threshold, or null. */
+export function snapToNearbyPoint(
+  point: Point,
+  candidates: Point[],
+  threshold = ENDPOINT_SNAP_PX,
+): Point | null {
+  let best: Point | null = null;
+  let bestDist = threshold;
+  for (const c of candidates) {
+    const d = Math.hypot(c.x - point.x, c.y - point.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+export function drawEndpointSnapHint(
+  ctx: CanvasRenderingContext2D,
+  point: Point,
+  radius = 6,
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(47, 111, 78, 0.2)';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#2f6f4e';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
+  ctx.fillStyle = '#2f6f4e';
+  ctx.fill();
+  ctx.restore();
+}
+
 /** Flood-fill on ImageData (RGBA) */
 export function floodFill(
   imageData: ImageData,

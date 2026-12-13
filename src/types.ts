@@ -53,6 +53,8 @@ export type CanvasObject =
       sizeMm?: SizeMm;
       /** Scale/calibration tool line — changes size with underlay images. */
       calibrate?: boolean;
+      /** Reference edge for drawing scale (mm per px). */
+      scaleRef?: boolean;
     }
   | {
       id: string;
@@ -95,6 +97,8 @@ export type CanvasObject =
       style: StrokeStyle;
       sizeMm?: SizeMm;
       calibrate?: boolean;
+      /** Reference edge for drawing scale (mm per px). */
+      scaleRef?: boolean;
     }
   | {
       id: string;

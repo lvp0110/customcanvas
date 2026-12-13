@@ -188,6 +188,130 @@ export function canFillWithSections(obj: CanvasObject | null): boolean {
   return !!obj && (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'polygon');
 }
 
+const LINE_JOIN_EPS = 3;
+
+type DrawableLine = Extract<CanvasObject, { type: 'line' | 'arrow' }>;
+
+function isDrawableLine(obj: CanvasObject): obj is DrawableLine {
+  return (obj.type === 'line' || obj.type === 'arrow') && !obj.calibrate;
+}
+
+function endpointKey(p: Point, eps = LINE_JOIN_EPS): string {
+  return `${Math.round(p.x / eps) * eps}:${Math.round(p.y / eps) * eps}`;
+}
+
+function avgPoint(points: Point[]): Point {
+  const n = points.length || 1;
+  return {
+    x: points.reduce((s, p) => s + p.x, 0) / n,
+    y: points.reduce((s, p) => s + p.y, 0) / n,
+  };
+}
+
+/**
+ * Find a closed loop of connected lines starting from seed line id.
+ * Endpoints within a few px are treated as the same vertex (matches snap).
+ */
+export function findClosedLineLoop(
+  objects: CanvasObject[],
+  seedId: string,
+): { points: Point[]; lineIds: string[] } | null {
+  const lines = objects.filter(isDrawableLine);
+  const seed = lines.find((l) => l.id === seedId);
+  if (!seed) return null;
+
+  type Edge = { lineId: string; aKey: string; bKey: string; a: Point; b: Point };
+  const edges: Edge[] = lines.map((l) => ({
+    lineId: l.id,
+    aKey: endpointKey({ x: l.x1, y: l.y1 }),
+    bKey: endpointKey({ x: l.x2, y: l.y2 }),
+    a: { x: l.x1, y: l.y1 },
+    b: { x: l.x2, y: l.y2 },
+  }));
+
+  const byNode = new Map<string, Edge[]>();
+  const nodePts = new Map<string, Point[]>();
+  for (const e of edges) {
+    if (!byNode.has(e.aKey)) byNode.set(e.aKey, []);
+    if (!byNode.has(e.bKey)) byNode.set(e.bKey, []);
+    byNode.get(e.aKey)!.push(e);
+    byNode.get(e.bKey)!.push(e);
+    if (!nodePts.has(e.aKey)) nodePts.set(e.aKey, []);
+    if (!nodePts.has(e.bKey)) nodePts.set(e.bKey, []);
+    nodePts.get(e.aKey)!.push(e.a);
+    nodePts.get(e.bKey)!.push(e.b);
+  }
+
+  const startKey = endpointKey({ x: seed.x1, y: seed.y1 });
+  const startEdge = edges.find((e) => e.lineId === seedId);
+  if (!startEdge) return null;
+
+  // Walk the cycle: at each vertex pick the unused edge.
+  const used = new Set<string>();
+  const lineIds: string[] = [];
+  const vertexKeys: string[] = [];
+
+  let currentKey = startKey;
+  let guard = 0;
+  while (guard++ < edges.length + 2) {
+    vertexKeys.push(currentKey);
+    const candidates = (byNode.get(currentKey) ?? []).filter(
+      (e) => !used.has(e.lineId),
+    );
+    if (!candidates.length) return null;
+
+    // Prefer continuing the seed first, then any unused edge.
+    const next =
+      candidates.find((e) => e.lineId === seedId && used.size === 0) ??
+      candidates[0];
+    used.add(next.lineId);
+    lineIds.push(next.lineId);
+    const nextKey = next.aKey === currentKey ? next.bKey : next.aKey;
+
+    if (nextKey === startKey && used.size >= 3) {
+      // Closed loop with at least 3 sides.
+      const points = vertexKeys.map((k) => avgPoint(nodePts.get(k) ?? [{ x: 0, y: 0 }]));
+      return { points, lineIds };
+    }
+    currentKey = nextKey;
+    if (used.size > edges.length) return null;
+  }
+  return null;
+}
+
+/** Whether seed line (or selected object) belongs to a closed line figure. */
+export function hasClosedLineFigure(
+  objects: CanvasObject[],
+  seedId: string,
+): boolean {
+  return findClosedLineLoop(objects, seedId) != null;
+}
+
+/** Build a fillable polygon from a closed line loop. */
+export function polygonFromClosedLines(
+  objects: CanvasObject[],
+  seedId: string,
+  layers: Layer[],
+): { polygon: CanvasObject; lineIds: string[] } | null {
+  const loop = findClosedLineLoop(objects, seedId);
+  if (!loop || loop.points.length < 3) return null;
+
+  const polygon: CanvasObject = {
+    id: uid('poly'),
+    type: 'polygon',
+    points: loop.points,
+    style: { ...SHAPE_STROKE },
+    fill: { ...SHAPE_FILL },
+    closed: true,
+  };
+  const b = getObjectBounds(polygon);
+  const sizeMm = pxSizeToMmCalibrated(b.w, b.h, layers);
+  return {
+    polygon: { ...polygon, sizeMm },
+    lineIds: loop.lineIds,
+  };
+}
+
 export function sectionPresetKey(
   w: number,
   h: number,

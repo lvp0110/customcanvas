@@ -4,7 +4,6 @@ import { useCanvas } from '../store/CanvasContext';
 import type { CanvasObject, Tool } from '../types';
 import { getObjectBounds } from '../utils/draw';
 import {
-  lengthMmToPxScaled,
   lengthPxToMmScaled,
   pxSizeToMmCalibrated,
   sizeMmToPxCalibrated,
@@ -12,9 +11,10 @@ import {
 import {
   buildShapeFromBounds,
   canFillWithSections,
-  regularPolygon,
   findActiveSectionPreset,
+  hasClosedLineFigure,
   parseSectionPreset,
+  regularPolygon,
   sectionPresetKey,
   shapeHasSectionPreset,
   trianglePoints,
@@ -23,6 +23,10 @@ import {
   type SectionPresetDef,
 } from '../utils/shapes';
 import { roundMm } from '../utils/units';
+
+type SectionTarget =
+  | { kind: 'shape'; id: string }
+  | { kind: 'line-loop'; seedId: string };
 
 const SECTION_PRESETS: SectionPresetDef[] = [
   { w: 1200, h: 600, label: '1200×600', shape: 'rect' },
@@ -231,21 +235,12 @@ export function AddShapePanel() {
     const len = Math.max(0.1, lengthMm);
     setLineLengthMm(roundMm(len));
 
-    const targetPx = lengthMmToPxScaled(len, layers, selected);
-    const dx = selected.x2 - selected.x1;
-    const dy = selected.y2 - selected.y1;
-    const current = Math.hypot(dx, dy) || 1;
-    const scale = targetPx / current;
+    // Scale whole drawing + fit canvas; this line becomes the scale reference
+    // so later lines use the same mm-per-px.
     dispatch({
-      type: 'UPDATE_OBJECT',
-      id: selected.id,
-      object: {
-        ...selected,
-        x2: selected.x1 + dx * scale,
-        y2: selected.y1 + dy * scale,
-        sizeMm: { w: len, h: 0 },
-      },
-      pushHistory: true,
+      type: 'CALIBRATE_DRAWING_BY_LINE',
+      lineId: selected.id,
+      lengthMm: len,
     });
   };
 
@@ -270,18 +265,34 @@ export function AddShapePanel() {
     dispatch({ type: 'ADD_OBJECT_AND_FIT', object });
   };
 
-  const sectionTarget = (() => {
-    if (canFillWithSections(selected)) return selected;
+  const sectionTarget = useMemo((): SectionTarget | null => {
+    if (canFillWithSections(selected) && selected) {
+      return { kind: 'shape', id: selected.id };
+    }
     if (
       (selected?.type === 'rect' || selected?.type === 'ellipse') &&
       selected.section &&
       selected.parentId
     ) {
       const parent = activeLayer.objects.find((o) => o.id === selected.parentId);
-      return canFillWithSections(parent ?? null) ? parent : null;
+      if (canFillWithSections(parent ?? null) && parent) {
+        return { kind: 'shape', id: parent.id };
+      }
+    }
+    // One line of a closed snapped figure → fillable contour.
+    if (
+      selected &&
+      (selected.type === 'line' || selected.type === 'arrow') &&
+      !selected.calibrate &&
+      hasClosedLineFigure(activeLayer.objects, selected.id)
+    ) {
+      return { kind: 'line-loop', seedId: selected.id };
     }
     return null;
-  })();
+  }, [selected, activeLayer.objects]);
+
+  const sectionParentIdForActive =
+    sectionTarget?.kind === 'shape' ? sectionTarget.id : null;
 
   const toggleSections = (preset: SectionPresetDef) => {
     if (activeLayer.locked) {
@@ -289,7 +300,18 @@ export function AddShapePanel() {
       return;
     }
     if (!sectionTarget) {
-      alert('Выделите фигуру на холсте (прямоугольник, эллипс или многоугольник)');
+      alert(
+        'Выделите фигуру или замкнутый контур из линий (стыкуйте концы линий)',
+      );
+      return;
+    }
+    if (sectionTarget.kind === 'line-loop') {
+      dispatch({
+        type: 'TOGGLE_SHAPE_SECTIONS',
+        seedLineId: sectionTarget.seedId,
+        sectionMm: { w: preset.w, h: preset.h },
+        sectionShape: preset.shape,
+      });
       return;
     }
     dispatch({
@@ -306,11 +328,11 @@ export function AddShapePanel() {
     circlePrefer?: CircleLayoutPrefer;
   }) => {
     const hasActive =
-      !!sectionTarget &&
+      !!sectionParentIdForActive &&
       SECTION_PRESETS.some((p) =>
         shapeHasSectionPreset(
           activeLayer.objects,
-          sectionTarget.id,
+          sectionParentIdForActive,
           sectionPresetKey(p.w, p.h, p.shape),
         ),
       );
@@ -319,15 +341,18 @@ export function AddShapePanel() {
       insetMm: patch.insetMm,
       gapMm: patch.gapMm,
       circlePrefer: patch.circlePrefer,
-      rebuildParentId: hasActive && sectionTarget ? sectionTarget.id : undefined,
+      rebuildParentId:
+        hasActive && sectionParentIdForActive
+          ? sectionParentIdForActive
+          : undefined,
     });
   };
 
   const rectPresets = SECTION_PRESETS.filter((p) => p.shape === 'rect');
   const circlePresets = SECTION_PRESETS.filter((p) => p.shape === 'circle');
 
-  const activeSectionPreset = sectionTarget
-    ? findActiveSectionPreset(activeLayer.objects, sectionTarget.id)
+  const activeSectionPreset = sectionParentIdForActive
+    ? findActiveSectionPreset(activeLayer.objects, sectionParentIdForActive)
     : null;
   const activeSectionParsed = activeSectionPreset
     ? parseSectionPreset(activeSectionPreset)
@@ -368,7 +393,7 @@ export function AddShapePanel() {
       {drawingActive && (
         <p className="panel-hint">
           {isLineTool
-            ? 'Проведите линию на холсте'
+            ? 'Проведите линию, задайте размер в мм — масштаб чертежа зафиксируется; стыкуйте концы для контура'
             : 'Тяните мышью рамку на холсте'}
         </p>
       )}
@@ -464,114 +489,117 @@ export function AddShapePanel() {
           >
             Добавить по размеру
           </button>
-
-          <div className="section-fill-block">
-            <p className="section-fill-label">Секции внутри фигуры, мм</p>
-            <div className="section-fill-row">
-              {rectPresets.map((preset) => {
-                const presetKey = sectionPresetKey(preset.w, preset.h, preset.shape);
-                const active =
-                  !!sectionTarget &&
-                  shapeHasSectionPreset(
-                    activeLayer.objects,
-                    sectionTarget.id,
-                    presetKey,
-                  );
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className={`secondary-btn section-fill-btn ${active ? 'active' : ''}`}
-                    disabled={!sectionTarget}
-                    onClick={() => toggleSections(preset)}
-                    title={
-                      active
-                        ? `Выключить секции ${preset.label}`
-                        : `Включить секции ${preset.label}`
-                    }
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="section-fill-label" style={{ marginTop: 10 }}>
-              Круги, мм
-            </p>
-            <div className="section-fill-row">
-              {circlePresets.map((preset) => {
-                const presetKey = sectionPresetKey(preset.w, preset.h, preset.shape);
-                const active =
-                  !!sectionTarget &&
-                  shapeHasSectionPreset(
-                    activeLayer.objects,
-                    sectionTarget.id,
-                    presetKey,
-                  );
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className={`secondary-btn section-fill-btn ${active ? 'active' : ''}`}
-                    disabled={!sectionTarget}
-                    onClick={() => toggleSections(preset)}
-                    title={
-                      active
-                        ? `Выключить круги ${preset.label}`
-                        : `Включить круги ${preset.label}`
-                    }
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="field" style={{ marginTop: 10 }}>
-              <label>Отступ от края, мм</label>
-              <input
-                type="number"
-                min={0}
-                step={0.1}
-                value={sectionInsetMm}
-                disabled={!sectionTarget}
-                onChange={(e) => {
-                  const n = Math.max(0, Number(e.target.value) || 0);
-                  updateSectionLayout({
-                    insetMm: n,
-                    gapMm: sectionGapMm,
-                    circlePrefer: 'inset',
-                  });
-                }}
-              />
-            </div>
-            <div className="field">
-              <label>Зазор между секциями, мм</label>
-              <input
-                type="number"
-                min={0}
-                step={0.1}
-                value={sectionGapMm}
-                disabled={!sectionTarget}
-                onChange={(e) => {
-                  const n = Math.max(0, Number(e.target.value) || 0);
-                  updateSectionLayout({
-                    insetMm: sectionInsetMm,
-                    gapMm: n,
-                    circlePrefer: 'gap',
-                  });
-                }}
-              />
-            </div>
-            {circleSectionsActive && (
-              <p className="section-fill-label" style={{ marginTop: 4 }}>
-                Отступ задаёт внутренний контур; зазоры пересчитываются и круги
-                равномерно заполняют его
-              </p>
-            )}
-          </div>
         </>
       )}
+
+      <div className="section-fill-block">
+        <p className="section-fill-label">Секции внутри фигуры, мм</p>
+        {sectionTarget?.kind === 'line-loop' && (
+          <p className="panel-hint">Замкнутый контур из линий — можно заполнить</p>
+        )}
+        <div className="section-fill-row">
+          {rectPresets.map((preset) => {
+            const presetKey = sectionPresetKey(preset.w, preset.h, preset.shape);
+            const active =
+              !!sectionParentIdForActive &&
+              shapeHasSectionPreset(
+                activeLayer.objects,
+                sectionParentIdForActive,
+                presetKey,
+              );
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                className={`secondary-btn section-fill-btn ${active ? 'active' : ''}`}
+                disabled={!sectionTarget}
+                onClick={() => toggleSections(preset)}
+                title={
+                  active
+                    ? `Выключить секции ${preset.label}`
+                    : `Включить секции ${preset.label}`
+                }
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="section-fill-label" style={{ marginTop: 10 }}>
+          Круги, мм
+        </p>
+        <div className="section-fill-row">
+          {circlePresets.map((preset) => {
+            const presetKey = sectionPresetKey(preset.w, preset.h, preset.shape);
+            const active =
+              !!sectionParentIdForActive &&
+              shapeHasSectionPreset(
+                activeLayer.objects,
+                sectionParentIdForActive,
+                presetKey,
+              );
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                className={`secondary-btn section-fill-btn ${active ? 'active' : ''}`}
+                disabled={!sectionTarget}
+                onClick={() => toggleSections(preset)}
+                title={
+                  active
+                    ? `Выключить круги ${preset.label}`
+                    : `Включить круги ${preset.label}`
+                }
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="field" style={{ marginTop: 10 }}>
+          <label>Отступ от края, мм</label>
+          <input
+            type="number"
+            min={0}
+            step={0.1}
+            value={sectionInsetMm}
+            disabled={!sectionTarget || sectionTarget.kind === 'line-loop'}
+            onChange={(e) => {
+              const n = Math.max(0, Number(e.target.value) || 0);
+              updateSectionLayout({
+                insetMm: n,
+                gapMm: sectionGapMm,
+                circlePrefer: 'inset',
+              });
+            }}
+          />
+        </div>
+        <div className="field">
+          <label>Зазор между секциями, мм</label>
+          <input
+            type="number"
+            min={0}
+            step={0.1}
+            value={sectionGapMm}
+            disabled={!sectionTarget || sectionTarget.kind === 'line-loop'}
+            onChange={(e) => {
+              const n = Math.max(0, Number(e.target.value) || 0);
+              updateSectionLayout({
+                insetMm: sectionInsetMm,
+                gapMm: n,
+                circlePrefer: 'gap',
+              });
+            }}
+          />
+        </div>
+        {circleSectionsActive && (
+          <p className="section-fill-label" style={{ marginTop: 4 }}>
+            Отступ задаёт внутренний контур; зазоры пересчитываются и круги
+            равномерно заполняют его
+          </p>
+        )}
+      </div>
 
       <p className="panel-lead" style={{ marginTop: 12, marginBottom: 0 }}>
         Область холста: {settings.width}×{settings.height} px

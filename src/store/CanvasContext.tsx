@@ -20,6 +20,7 @@ import { uid } from '../utils/id';
 import { moveObject } from '../utils/draw';
 import {
   applyScaleCalibration,
+  calibrateDrawingByLine,
   hasLockedCalibration,
   prepareObjectForCalibratedCanvas,
   resizeLineWithUnderlayImages,
@@ -32,6 +33,7 @@ import {
   findActiveSectionPreset,
   isSectionOfParent,
   parseSectionPreset,
+  polygonFromClosedLines,
   sectionPresetKey,
   shapeHasSectionPreset,
   type CircleLayoutPrefer,
@@ -129,7 +131,9 @@ type Action =
   | { type: 'ADD_OBJECTS'; objects: CanvasObject[] }
   | {
       type: 'TOGGLE_SHAPE_SECTIONS';
-      parentId: string;
+      parentId?: string;
+      /** Promote a closed line loop into a polygon, then fill. */
+      seedLineId?: string;
       sectionMm: { w: number; h: number };
       sectionShape?: SectionShape;
     }
@@ -137,6 +141,7 @@ type Action =
   | { type: 'UPDATE_OBJECT'; id: string; object: CanvasObject; pushHistory?: boolean }
   | { type: 'UPDATE_OBJECT_AND_FIT'; id: string; object: CanvasObject }
   | { type: 'RESIZE_LINE_WITH_IMAGES'; lineId: string; lengthMm: number }
+  | { type: 'CALIBRATE_DRAWING_BY_LINE'; lineId: string; lengthMm: number }
   | { type: 'APPLY_SCALE_CALIBRATION'; lineId: string; lengthMm: number }
   | { type: 'SET_CANVAS_VIEWPORT'; width: number; height: number }
   | { type: 'DELETE_SELECTED' }
@@ -320,7 +325,27 @@ function reducer(state: StoreState, action: Action): StoreState {
     case 'TOGGLE_SHAPE_SECTIONS': {
       const active = present.layers.find((l) => l.id === present.activeLayerId);
       if (!active) return state;
-      const parent = active.objects.find((o) => o.id === action.parentId);
+
+      let workingObjects = active.objects;
+      let parentId = action.parentId ?? '';
+
+      // Closed figure from snapped lines → replace lines with a fillable polygon.
+      if (action.seedLineId) {
+        const promoted = polygonFromClosedLines(
+          workingObjects,
+          action.seedLineId,
+          present.layers,
+        );
+        if (!promoted) return state;
+        const lineIdSet = new Set(promoted.lineIds);
+        workingObjects = [
+          ...workingObjects.filter((o) => !lineIdSet.has(o.id)),
+          promoted.polygon,
+        ];
+        parentId = promoted.polygon.id;
+      }
+
+      const parent = workingObjects.find((o) => o.id === parentId);
       if (!parent || !canFillWithSections(parent)) return state;
 
       const sectionShape = action.sectionShape ?? 'rect';
@@ -329,31 +354,30 @@ function reducer(state: StoreState, action: Action): StoreState {
         action.sectionMm.h,
         sectionShape,
       );
-      const isOn = shapeHasSectionPreset(active.objects, action.parentId, preset);
+      const isOn = shapeHasSectionPreset(workingObjects, parentId, preset);
 
       if (isOn) {
-        // Turn off: remove this preset's sections for the parent.
+        const nextObjects = workingObjects.filter(
+          (o) =>
+            !(
+              isSectionOfParent(o, parentId) &&
+              'sectionPreset' in o &&
+              o.sectionPreset === preset
+            ),
+        );
         const next = updateActiveLayer(present, (layer) => ({
           ...layer,
-          objects: layer.objects.filter(
-            (o) =>
-              !(
-                isSectionOfParent(o, action.parentId) &&
-                'sectionPreset' in o &&
-                o.sectionPreset === preset
-              ),
-          ),
+          objects: nextObjects,
         }));
         return withHistory(
           state,
-          { ...next, selectedIds: [action.parentId], tool: 'select' },
+          { ...next, selectedIds: [parentId], tool: 'select' },
           true,
         );
       }
 
-      // Turn on: replace any existing sections for this parent with the new preset.
-      const withoutOld = active.objects.filter(
-        (o) => !isSectionOfParent(o, action.parentId),
+      const withoutOld = workingObjects.filter(
+        (o) => !isSectionOfParent(o, parentId),
       );
       const layersForFill = present.layers.map((l) =>
         l.id === active.id ? { ...l, objects: withoutOld } : l,
@@ -379,12 +403,11 @@ function reducer(state: StoreState, action: Action): StoreState {
         state,
         {
           ...next,
-          // Circles: show auto-computed inset/gap; rects keep user values.
           sectionInsetMm:
             sectionShape === 'circle' ? filled.insetMm : present.sectionInsetMm,
           sectionGapMm:
             sectionShape === 'circle' ? filled.gapMm : present.sectionGapMm,
-          selectedIds: [action.parentId],
+          selectedIds: [parentId],
           tool: 'select',
         },
         true,
@@ -527,6 +550,27 @@ function reducer(state: StoreState, action: Action): StoreState {
       );
       if (!layers) return state;
       return withHistory(state, { ...present, layers }, true);
+    }
+    case 'CALIBRATE_DRAWING_BY_LINE': {
+      const lengthMm = Math.max(0.1, action.lengthMm);
+      const layers = calibrateDrawingByLine(
+        present.layers,
+        action.lineId,
+        lengthMm,
+        present.settings.width,
+        present.settings.height,
+      );
+      if (!layers) return state;
+      return withHistory(
+        state,
+        {
+          ...present,
+          layers,
+          selectedIds: [action.lineId],
+          view: { zoom: 1, offsetX: 0, offsetY: 0 },
+        },
+        true,
+      );
     }
     case 'APPLY_SCALE_CALIBRATION': {
       const lengthMm = Math.max(0.1, action.lengthMm);

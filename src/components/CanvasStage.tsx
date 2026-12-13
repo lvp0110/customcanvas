@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCanvas } from '../store/CanvasContext';
 import type { CanvasObject, Point, StrokeStyle, Tool } from '../types';
 import {
+  collectLineEndpoints,
+  drawEndpointSnapHint,
   drawGrid,
   drawLayer,
   drawObject,
@@ -15,6 +17,7 @@ import {
   preloadImage,
   resizeImageByHandle,
   snapPoint,
+  snapToNearbyPoint,
   type ResizeHandle,
 } from '../utils/draw';
 import { uid } from '../utils/id';
@@ -108,6 +111,20 @@ export function CanvasStage() {
     [settings.width, settings.height, settings.gridSize, settings.snapToGrid],
   );
 
+  /** Grid snap + snap to existing line endpoints (and optional extra points). */
+  const resolveLinePoint = useCallback(
+    (clientX: number, clientY: number, extra: Point[] = []) => {
+      const raw = screenToCanvas(clientX, clientY);
+      const snapped = snapToNearbyPoint(
+        raw,
+        collectLineEndpoints(layers, extra),
+      );
+      if (snapped) return { point: snapped, snapped: true as const };
+      return { point: raw, snapped: false as const };
+    },
+    [screenToCanvas, layers],
+  );
+
   const clearOverlay = () => {
     const overlay = overlayRef.current;
     if (!overlay) return;
@@ -116,7 +133,7 @@ export function CanvasStage() {
     ctx.clearRect(0, 0, overlay.width, overlay.height);
   };
 
-  const drawPreview = (obj: CanvasObject) => {
+  const drawPreview = (obj: CanvasObject, snapAt?: Point | null) => {
     const overlay = overlayRef.current;
     if (!overlay) return;
     const ctx = overlay.getContext('2d');
@@ -124,6 +141,7 @@ export function CanvasStage() {
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     drawObject(ctx, obj);
     drawSizeLabel(ctx, obj, 1);
+    if (snapAt) drawEndpointSnapHint(ctx, snapAt);
   };
 
   const render = useCallback(async () => {
@@ -212,10 +230,24 @@ export function CanvasStage() {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (activeLayer.locked) return;
-    const point = screenToCanvas(e.clientX, e.clientY);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
 
-    if (drawingAny) {
+    if (drawingLine) {
+      const { point, snapped } = resolveLinePoint(e.clientX, e.clientY);
+      drawStartRef.current = point;
+      draggingRef.current = true;
+      setCursor('crosshair');
+      if (snapped) {
+        clearOverlay();
+        const overlay = overlayRef.current?.getContext('2d');
+        if (overlay) drawEndpointSnapHint(overlay, point);
+      }
+      return;
+    }
+
+    const point = screenToCanvas(e.clientX, e.clientY);
+
+    if (drawingShape) {
       drawStartRef.current = point;
       draggingRef.current = true;
       setCursor('crosshair');
@@ -258,30 +290,49 @@ export function CanvasStage() {
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
-    const point = screenToCanvas(e.clientX, e.clientY);
-    setPointerInfo({ x: Math.round(point.x), y: Math.round(point.y) });
-
-    if (drawingLine && draggingRef.current && drawStartRef.current) {
+    if (drawingLine) {
       const start = drawStartRef.current;
-      const lengthPx = Math.hypot(point.x - start.x, point.y - start.y);
-      const draft: Extract<CanvasObject, { type: 'line' | 'arrow' }> = {
-        id: 'preview',
-        type: tool === 'arrow' ? 'arrow' : 'line',
-        x1: start.x,
-        y1: start.y,
-        x2: point.x,
-        y2: point.y,
-        style: {
-          ...LINE_STROKE,
-          dash: isScaleTool ? [6, 4] : [],
-          color: isScaleTool ? '#b42318' : '#000000',
-        },
-        calibrate: isScaleTool,
-      };
-      const lengthMm = roundMm(lengthPxToMmScaled(lengthPx, layers, draft));
-      drawPreview({ ...draft, sizeMm: { w: lengthMm, h: 0 } });
+      // While drawing: also snap end to this line's start (close shape).
+      const extra = start ? [{ x: start.x, y: start.y }] : [];
+      const { point, snapped } = resolveLinePoint(e.clientX, e.clientY, extra);
+      setPointerInfo({ x: Math.round(point.x), y: Math.round(point.y) });
+
+      if (draggingRef.current && start) {
+        const lengthPx = Math.hypot(point.x - start.x, point.y - start.y);
+        const draft: Extract<CanvasObject, { type: 'line' | 'arrow' }> = {
+          id: 'preview',
+          type: tool === 'arrow' ? 'arrow' : 'line',
+          x1: start.x,
+          y1: start.y,
+          x2: point.x,
+          y2: point.y,
+          style: {
+            ...LINE_STROKE,
+            dash: isScaleTool ? [6, 4] : [],
+            color: isScaleTool ? '#b42318' : '#000000',
+          },
+          calibrate: isScaleTool,
+        };
+        const lengthMm = roundMm(lengthPxToMmScaled(lengthPx, layers, draft));
+        drawPreview(
+          { ...draft, sizeMm: { w: lengthMm, h: 0 } },
+          snapped ? point : null,
+        );
+        return;
+      }
+
+      // Hover: show snap target before starting a line.
+      clearOverlay();
+      if (snapped) {
+        const overlay = overlayRef.current?.getContext('2d');
+        if (overlay) drawEndpointSnapHint(overlay, point);
+      }
+      setCursor('crosshair');
       return;
     }
+
+    const point = screenToCanvas(e.clientX, e.clientY);
+    setPointerInfo({ x: Math.round(point.x), y: Math.round(point.y) });
 
     if (drawingShape && draggingRef.current && drawStartRef.current) {
       const start = drawStartRef.current;
@@ -297,7 +348,7 @@ export function CanvasStage() {
     }
 
     if (!draggingRef.current) {
-      if (drawingAny) {
+      if (drawingShape) {
         setCursor('crosshair');
         return;
       }
@@ -351,7 +402,9 @@ export function CanvasStage() {
   const onPointerUp = (e: React.PointerEvent) => {
     if (drawingLine && drawStartRef.current) {
       const start = drawStartRef.current;
-      const point = screenToCanvas(e.clientX, e.clientY);
+      const { point } = resolveLinePoint(e.clientX, e.clientY, [
+        { x: start.x, y: start.y },
+      ]);
       const lengthPx = Math.hypot(point.x - start.x, point.y - start.y);
       clearOverlay();
       drawStartRef.current = null;
@@ -414,7 +467,7 @@ export function CanvasStage() {
   const badgeHint = isScaleTool
     ? ' · подгонка по линии'
     : drawingLine
-      ? ' · рисуйте линию'
+      ? ' · линия · привязка к концам'
       : drawingShape
         ? ' · тяните рамку фигуры'
         : '';

@@ -167,14 +167,57 @@ export function findScaleImageUnderLine(
   return null;
 }
 
+/** Line marked as the drawing scale reference. */
+export function findScaleRefLine(
+  layers: Layer[],
+): Extract<CanvasObject, { type: 'line' | 'arrow' }> | null {
+  for (const layer of layers) {
+    for (const obj of layer.objects) {
+      if (
+        (obj.type === 'line' || obj.type === 'arrow') &&
+        obj.scaleRef &&
+        obj.sizeMm &&
+        obj.sizeMm.w > 0
+      ) {
+        return obj;
+      }
+    }
+  }
+  return null;
+}
+
+/** Active drawing scale: locked image, else scale-ref line, else image under line. */
+export function findDrawingMmPerPx(
+  layers: Layer[],
+  line?: Extract<CanvasObject, { type: 'line' | 'arrow' }>,
+): number | null {
+  const locked = findLockedScaleImage(layers);
+  if (locked) {
+    const mpp = imageMmPerPx(locked);
+    if (mpp != null) return mpp;
+  }
+
+  const ref = findScaleRefLine(layers);
+  if (ref) {
+    const len = Math.hypot(ref.x2 - ref.x1, ref.y2 - ref.y1);
+    if (len > 0 && ref.sizeMm && ref.sizeMm.w > 0) return ref.sizeMm.w / len;
+  }
+
+  if (line) {
+    const img = findScaleImageUnderLine(layers, line);
+    const mpp = img ? imageMmPerPx(img) : null;
+    if (mpp != null) return mpp;
+  }
+  return null;
+}
+
 /** Length in mm using drawing calibration when available. */
 export function lengthPxToMmScaled(
   lengthPx: number,
   layers: Layer[],
   line: Extract<CanvasObject, { type: 'line' | 'arrow' }>,
 ): number {
-  const img = findScaleImageUnderLine(layers, line);
-  const mpp = img ? imageMmPerPx(img) : null;
+  const mpp = findDrawingMmPerPx(layers, line);
   if (mpp != null) return lengthPx * mpp;
   return pxToMm(lengthPx);
 }
@@ -184,8 +227,7 @@ export function lengthMmToPxScaled(
   layers: Layer[],
   line: Extract<CanvasObject, { type: 'line' | 'arrow' }>,
 ): number {
-  const img = findScaleImageUnderLine(layers, line);
-  const mpp = img ? imageMmPerPx(img) : null;
+  const mpp = findDrawingMmPerPx(layers, line);
   if (mpp != null && mpp > 0) return lengthMm / mpp;
   return mmToPx(lengthMm);
 }
@@ -367,17 +409,16 @@ export function findLockedScaleImage(
 }
 
 export function hasLockedCalibration(layers: Layer[]): boolean {
-  return findLockedScaleImage(layers) != null;
+  return findDrawingMmPerPx(layers) != null;
 }
 
-/** Canvas px for a mm size using locked calibration, else 96 DPI. */
+/** Canvas px for a mm size using drawing calibration, else 96 DPI. */
 export function sizeMmToPxCalibrated(
   widthMm: number,
   heightMm: number,
   layers: Layer[],
 ): { w: number; h: number } {
-  const img = findLockedScaleImage(layers);
-  const mpp = img ? imageMmPerPx(img) : null;
+  const mpp = findDrawingMmPerPx(layers);
   if (mpp != null && mpp > 0) {
     return {
       w: Math.max(1, widthMm / mpp),
@@ -387,14 +428,13 @@ export function sizeMmToPxCalibrated(
   return naturalSizePx(widthMm, heightMm);
 }
 
-/** mm size from canvas px using locked calibration, else 96 DPI. */
+/** mm size from canvas px using drawing calibration, else 96 DPI. */
 export function pxSizeToMmCalibrated(
   widthPx: number,
   heightPx: number,
   layers: Layer[],
 ): { w: number; h: number } {
-  const img = findLockedScaleImage(layers);
-  const mpp = img ? imageMmPerPx(img) : null;
+  const mpp = findDrawingMmPerPx(layers);
   if (mpp != null && mpp > 0) {
     return {
       w: roundMm(Math.abs(widthPx) * mpp),
@@ -405,6 +445,71 @@ export function pxSizeToMmCalibrated(
     w: roundMm(pxToMm(Math.abs(widthPx))),
     h: roundMm(pxToMm(Math.abs(heightPx))),
   };
+}
+
+/**
+ * Set a drawn line as the scale reference: scale all content so the line equals
+ * lengthMm, fit to canvas, mark the line as scaleRef for future measurements.
+ */
+export function calibrateDrawingByLine(
+  layers: Layer[],
+  lineId: string,
+  lengthMm: number,
+  canvasW: number,
+  canvasH: number,
+): Layer[] | null {
+  let line: Extract<CanvasObject, { type: 'line' | 'arrow' }> | null = null;
+  for (const layer of layers) {
+    const found = layer.objects.find((o) => o.id === lineId);
+    if (found && (found.type === 'line' || found.type === 'arrow') && !found.calibrate) {
+      line = found;
+      break;
+    }
+  }
+  if (!line) return null;
+
+  const lineLenPx = Math.hypot(line.x2 - line.x1, line.y2 - line.y1) || 1;
+  const targetPx = mmToPx(Math.max(0.1, lengthMm));
+  const scale = Math.max(0.01, targetPx / lineLenPx);
+  const ox = (line.x1 + line.x2) / 2;
+  const oy = (line.y1 + line.y2) / 2;
+
+  const scaled = layers.map((layer) => ({
+    ...layer,
+    objects: layer.objects.map((obj) => {
+      const next = scaleObjectAround(obj, ox, oy, scale);
+      if (next.type === 'line' || next.type === 'arrow') {
+        return {
+          ...next,
+          scaleRef: next.id === lineId,
+          sizeMm:
+            next.id === lineId
+              ? { w: lengthMm, h: 0 }
+              : next.sizeMm,
+        };
+      }
+      return next;
+    }),
+  }));
+
+  const fitted = scaleContentToFixedCanvas(scaled, canvasW, canvasH);
+
+  return fitted.map((layer) => ({
+    ...layer,
+    objects: layer.objects.map((obj) => {
+      if (obj.id === lineId && (obj.type === 'line' || obj.type === 'arrow')) {
+        return {
+          ...obj,
+          sizeMm: { w: lengthMm, h: 0 },
+          scaleRef: true,
+        };
+      }
+      if (obj.type === 'line' || obj.type === 'arrow') {
+        return { ...obj, scaleRef: false };
+      }
+      return obj;
+    }),
+  }));
 }
 
 function scaleObjectToSize(
