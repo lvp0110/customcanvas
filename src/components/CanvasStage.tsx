@@ -186,9 +186,15 @@ export function CanvasStage() {
         ctx.setLineDash([4, 4]);
         for (const obj of active.objects) {
           if (!selectedIds.includes(obj.id)) continue;
+          if (obj.type === 'image' && obj.visible === false) continue;
           const b = getObjectBounds(obj);
           ctx.strokeRect(b.x, b.y, b.w, b.h);
-          if (obj.type === 'image' && !obj.locked && selectedIds.length === 1) {
+          if (
+            obj.type === 'image' &&
+            obj.visible !== false &&
+            !obj.locked &&
+            selectedIds.length === 1
+          ) {
             drawResizeHandles(ctx, b);
           }
         }
@@ -465,7 +471,7 @@ export function CanvasStage() {
   };
 
   const badgeHint = isScaleTool
-    ? ' · подгонка по линии'
+    ? ' · масштабирование плана'
     : drawingLine
       ? ' · линия · привязка к концам'
       : drawingShape

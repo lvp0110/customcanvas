@@ -135,6 +135,7 @@ export function drawObject(ctx: CanvasRenderingContext2D, obj: CanvasObject) {
       break;
     }
     case 'image': {
+      if (obj.visible === false) break;
       const img = imageCache.get(obj.src);
       if (img?.complete) {
         ctx.globalAlpha = 1;
@@ -403,6 +404,7 @@ export function getObjectBounds(obj: CanvasObject): {
 }
 
 export function hitTest(obj: CanvasObject, point: Point, padding = 6): boolean {
+  if (obj.type === 'image' && obj.visible === false) return false;
   const b = getObjectBounds(obj);
   return (
     point.x >= b.x - padding &&

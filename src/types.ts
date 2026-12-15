@@ -132,6 +132,8 @@ export type CanvasObject =
       sizeMm?: SizeMm;
       /** After «Применить»: size fixed, no resize handles. */
       locked?: boolean;
+      /** Hide underlay without deleting (default true). */
+      visible?: boolean;
     };
 
 export interface Layer {

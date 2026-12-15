@@ -143,6 +143,7 @@ type Action =
   | { type: 'RESIZE_LINE_WITH_IMAGES'; lineId: string; lengthMm: number }
   | { type: 'CALIBRATE_DRAWING_BY_LINE'; lineId: string; lengthMm: number }
   | { type: 'APPLY_SCALE_CALIBRATION'; lineId: string; lengthMm: number }
+  | { type: 'SET_IMAGES_VISIBLE'; visible: boolean }
   | { type: 'SET_CANVAS_VIEWPORT'; width: number; height: number }
   | { type: 'DELETE_SELECTED' }
   | { type: 'MOVE_SELECTED'; dx: number; dy: number; pushHistory?: boolean }
@@ -503,6 +504,33 @@ function reducer(state: StoreState, action: Action): StoreState {
         })),
       };
       return withHistory(state, next, action.pushHistory === true);
+    }
+    case 'SET_IMAGES_VISIBLE': {
+      let changed = false;
+      const layers = present.layers.map((layer) => ({
+        ...layer,
+        objects: layer.objects.map((o) => {
+          if (o.type !== 'image') return o;
+          const nextVisible = action.visible;
+          if ((o.visible !== false) === nextVisible) return o;
+          changed = true;
+          return { ...o, visible: nextVisible };
+        }),
+      }));
+      if (!changed) return state;
+      const hiddenIds = new Set(
+        layers.flatMap((l) =>
+          l.objects
+            .filter((o) => o.type === 'image' && o.visible === false)
+            .map((o) => o.id),
+        ),
+      );
+      const next = {
+        ...present,
+        layers,
+        selectedIds: present.selectedIds.filter((id) => !hiddenIds.has(id)),
+      };
+      return withHistory(state, next, true);
     }
     case 'UPDATE_OBJECT_AND_FIT': {
       if (hasLockedCalibration(present.layers)) {

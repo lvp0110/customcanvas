@@ -1,20 +1,15 @@
 import {
   Download,
   Grid3x3,
-  ImagePlus,
   Magnet,
   Redo2,
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { useRef } from 'react';
 import { useCanvas } from '../store/CanvasContext';
-import { preloadImage } from '../utils/draw';
-import { uid } from '../utils/id';
 
 export function TopBar() {
   const { state, canUndo, canRedo, dispatch, undo, redo } = useCanvas();
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const exportPng = () => {
     const canvas = document.querySelector('.stage-canvas') as HTMLCanvasElement | null;
@@ -41,35 +36,6 @@ export function TopBar() {
     link.click();
   };
 
-  const importImage = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const src = String(reader.result);
-      void preloadImage(src).then((img) => {
-        const maxW = state.settings.width * 0.7;
-        const maxH = state.settings.height * 0.7;
-        const scale = Math.min(1, maxW / img.width, maxH / img.height);
-        const w = img.width * scale;
-        const h = img.height * scale;
-        const id = uid('img');
-        dispatch({
-          type: 'ADD_OBJECT',
-          object: {
-            id,
-            type: 'image',
-            x: (state.settings.width - w) / 2,
-            y: (state.settings.height - h) / 2,
-            w,
-            h,
-            src,
-          },
-        });
-        dispatch({ type: 'SET_SELECTED', ids: [id] });
-      });
-    };
-    reader.readAsDataURL(file);
-  };
-
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -92,25 +58,6 @@ export function TopBar() {
         >
           <Trash2 size={16} />
         </button>
-        <button
-          type="button"
-          className="icon-btn"
-          title="Импорт изображения"
-          onClick={() => fileRef.current?.click()}
-        >
-          <ImagePlus size={16} />
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          hidden
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) importImage(file);
-            e.target.value = '';
-          }}
-        />
       </div>
 
       <div className="topbar-center">
