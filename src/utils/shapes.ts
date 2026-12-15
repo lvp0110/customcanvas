@@ -19,6 +19,13 @@ export const SHAPE_FILL: FillStyle = {
   enabled: false,
 };
 
+/** Semi-transparent yellow fill for tiled sections. */
+export const SECTION_FILL: FillStyle = {
+  color: '#f5c518',
+  opacity: 0.35,
+  enabled: true,
+};
+
 export type DrawShapeKind = 'rect' | 'ellipse' | 'triangle' | 'polygon';
 
 export type SectionLayout = {
@@ -419,7 +426,7 @@ export function fillCirclesEvenly(
         w,
         h,
         style: { ...SHAPE_STROKE },
-        fill: { ...SHAPE_FILL },
+        fill: { ...SECTION_FILL },
         sizeMm: { w: roundMm(D), h: roundMm(D) },
         section: true,
         parentId: parent.id,
@@ -476,7 +483,7 @@ function placeCircleGrid(
         w,
         h,
         style: { ...SHAPE_STROKE },
-        fill: { ...SHAPE_FILL },
+        fill: { ...SECTION_FILL },
         sizeMm: { w: roundMm(D), h: roundMm(D) },
         section: true,
         parentId: parent.id,
@@ -658,7 +665,7 @@ export function fillShapeWithSections(
           w,
           h,
           style: { ...SHAPE_STROKE },
-          fill: { ...SHAPE_FILL },
+          fill: { ...SECTION_FILL },
           sizeMm: {
             w: roundMm(cellWmm),
             h: roundMm(cellHmm),
