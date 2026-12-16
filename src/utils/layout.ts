@@ -167,15 +167,32 @@ export function findScaleImageUnderLine(
   return null;
 }
 
-/** Line marked as the drawing scale reference. */
-export function findScaleRefLine(
-  layers: Layer[],
-): Extract<CanvasObject, { type: 'line' | 'arrow' }> | null {
+/** mm per px from a scale-ref object with declared sizeMm. */
+export function objectMmPerPx(obj: CanvasObject): number | null {
+  if (!('sizeMm' in obj) || !obj.sizeMm || obj.sizeMm.w <= 0) return null;
+  if (
+    (obj.type === 'rect' || obj.type === 'ellipse') &&
+    obj.section
+  ) {
+    return null;
+  }
+  if (obj.type === 'line' || obj.type === 'arrow') {
+    const len = Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1);
+    return len > 0 ? obj.sizeMm.w / len : null;
+  }
+  const b = getObjectBounds(obj);
+  if (b.w <= 0) return null;
+  return obj.sizeMm.w / Math.abs(b.w);
+}
+
+/** Object marked as the drawing scale reference. */
+export function findScaleRefObject(layers: Layer[]): CanvasObject | null {
   for (const layer of layers) {
     for (const obj of layer.objects) {
       if (
-        (obj.type === 'line' || obj.type === 'arrow') &&
+        'scaleRef' in obj &&
         obj.scaleRef &&
+        'sizeMm' in obj &&
         obj.sizeMm &&
         obj.sizeMm.w > 0
       ) {
@@ -186,7 +203,32 @@ export function findScaleRefLine(
   return null;
 }
 
-/** Active drawing scale: locked image, else scale-ref line, else image under line. */
+/** @deprecated Use findScaleRefObject — kept for line-specific callers. */
+export function findScaleRefLine(
+  layers: Layer[],
+): Extract<CanvasObject, { type: 'line' | 'arrow' }> | null {
+  const ref = findScaleRefObject(layers);
+  if (ref && (ref.type === 'line' || ref.type === 'arrow')) return ref;
+  return null;
+}
+
+/** Mark one object as scale reference; clear the flag on others. */
+export function markScaleRef(layers: Layer[], objectId: string): Layer[] {
+  return layers.map((layer) => ({
+    ...layer,
+    objects: layer.objects.map((obj) => {
+      if (obj.id === objectId && 'sizeMm' in obj) {
+        return { ...obj, scaleRef: true };
+      }
+      if ('scaleRef' in obj && obj.scaleRef) {
+        return { ...obj, scaleRef: false };
+      }
+      return obj;
+    }),
+  }));
+}
+
+/** Active drawing scale: locked image, else scale-ref object, else image under line. */
 export function findDrawingMmPerPx(
   layers: Layer[],
   line?: Extract<CanvasObject, { type: 'line' | 'arrow' }>,
@@ -197,10 +239,10 @@ export function findDrawingMmPerPx(
     if (mpp != null) return mpp;
   }
 
-  const ref = findScaleRefLine(layers);
+  const ref = findScaleRefObject(layers);
   if (ref) {
-    const len = Math.hypot(ref.x2 - ref.x1, ref.y2 - ref.y1);
-    if (len > 0 && ref.sizeMm && ref.sizeMm.w > 0) return ref.sizeMm.w / len;
+    const mpp = objectMmPerPx(ref);
+    if (mpp != null) return mpp;
   }
 
   if (line) {
@@ -426,22 +468,19 @@ export function calibrateDrawingByLine(
   }
   if (!line) return null;
 
-  return layers.map((layer) => ({
+  const withSize = layers.map((layer) => ({
     ...layer,
     objects: layer.objects.map((obj) => {
       if (obj.id === lineId && (obj.type === 'line' || obj.type === 'arrow')) {
         return {
           ...obj,
           sizeMm: { w: lengthMm, h: 0 },
-          scaleRef: true,
         };
-      }
-      if (obj.type === 'line' || obj.type === 'arrow') {
-        return { ...obj, scaleRef: false };
       }
       return obj;
     }),
   }));
+  return markScaleRef(withSize, lineId);
 }
 
 function scaleObjectToSize(
@@ -493,17 +532,14 @@ function scaleObjectToSize(
 }
 
 /**
- * Size object by its sizeMm in the locked drawing scale and center it on the
- * calibrated image — without rescaling existing content.
+ * Size object by its sizeMm in the locked drawing scale and place it without
+ * rescaling existing content (on calibrated image or near existing shapes).
  */
 export function prepareObjectForCalibratedCanvas(
   object: CanvasObject,
   layers: Layer[],
 ): CanvasObject {
-  const img = findLockedScaleImage(layers);
-  if (!img) return object;
-
-  const mpp = imageMmPerPx(img);
+  const mpp = findDrawingMmPerPx(layers);
   if (mpp == null || mpp <= 0) return object;
 
   let next = object;
@@ -519,24 +555,38 @@ export function prepareObjectForCalibratedCanvas(
     }
   }
 
-  const ib = getObjectBounds(img);
-  const cx = ib.x + ib.w / 2;
-  const cy = ib.y + ib.h / 2;
+  const img = findLockedScaleImage(layers);
+  if (img) {
+    const ib = getObjectBounds(img);
+    const nb = getObjectBounds(next);
+    return moveObject(
+      next,
+      ib.x + ib.w / 2 - (nb.x + nb.w / 2),
+      ib.y + ib.h / 2 - (nb.y + nb.h / 2),
+    );
+  }
+
+  // Place next to existing content so shapes share scale without stacking.
+  const bounds = contentBounds(layers);
+  if (!bounds) return next;
   const nb = getObjectBounds(next);
-  return moveObject(next, cx - (nb.x + nb.w / 2), cy - (nb.y + nb.h / 2));
+  const gap = 24;
+  return moveObject(
+    next,
+    bounds.x + bounds.w + gap - nb.x,
+    bounds.y + bounds.h / 2 - (nb.y + nb.h / 2),
+  );
 }
 
 /**
- * Resize selected object to sizeMm using locked calibration, keep center.
- * Does not rescale the underlay image.
+ * Resize selected object to sizeMm using drawing calibration, keep center.
+ * Does not rescale other content.
  */
 export function resizeObjectKeepingCalibration(
   object: CanvasObject,
   layers: Layer[],
 ): CanvasObject {
-  const img = findLockedScaleImage(layers);
-  if (!img) return object;
-  const mpp = imageMmPerPx(img);
+  const mpp = findDrawingMmPerPx(layers);
   if (mpp == null || mpp <= 0) return object;
   if (!('sizeMm' in object) || !object.sizeMm || object.sizeMm.w <= 0) return object;
 

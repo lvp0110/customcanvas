@@ -66,6 +66,8 @@ export type CanvasObject =
       style: StrokeStyle;
       fill: FillStyle;
       sizeMm?: SizeMm;
+      /** Reference object for drawing scale (mm per px). */
+      scaleRef?: boolean;
       /** Inner fill section — no size label, counted by size type on canvas. */
       section?: boolean;
       parentId?: string;
@@ -82,6 +84,8 @@ export type CanvasObject =
       style: StrokeStyle;
       fill: FillStyle;
       sizeMm?: SizeMm;
+      /** Reference object for drawing scale (mm per px). */
+      scaleRef?: boolean;
       /** Inner circular/elliptical section. */
       section?: boolean;
       parentId?: string;
@@ -108,6 +112,8 @@ export type CanvasObject =
       fill: FillStyle;
       closed: boolean;
       sizeMm?: SizeMm;
+      /** Reference object for drawing scale (mm per px). */
+      scaleRef?: boolean;
     }
   | {
       id: string;

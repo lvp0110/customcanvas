@@ -22,6 +22,7 @@ import {
   applyScaleCalibration,
   calibrateDrawingByLine,
   hasLockedCalibration,
+  markScaleRef,
   prepareObjectForCalibratedCanvas,
   resizeLineWithUnderlayImages,
   resizeObjectKeepingCalibration,
@@ -417,8 +418,7 @@ function reducer(state: StoreState, action: Action): StoreState {
       );
     }
     case 'ADD_OBJECT_AND_FIT': {
-      // After line calibration the drawing scale is fixed — place the shape
-      // in that scale and do not refit/rescale the locked underlay image.
+      // After scale is locked — place the shape in that scale, keep existing content.
       if (hasLockedCalibration(present.layers)) {
         const object = prepareObjectForCalibratedCanvas(
           action.object,
@@ -439,11 +439,19 @@ function reducer(state: StoreState, action: Action): StoreState {
         ...layer,
         objects: [...layer.objects, action.object],
       }));
-      const layers = scaleContentToFixedCanvas(
+      let layers = scaleContentToFixedCanvas(
         withObject.layers,
         present.settings.width,
         present.settings.height,
       );
+      // First sized shape locks the drawing scale for later additions.
+      if (
+        'sizeMm' in action.object &&
+        action.object.sizeMm &&
+        action.object.sizeMm.w > 0
+      ) {
+        layers = markScaleRef(layers, action.object.id);
+      }
       return withHistory(
         state,
         {
@@ -561,11 +569,18 @@ function reducer(state: StoreState, action: Action): StoreState {
           ),
         })),
       };
-      const layers = scaleContentToFixedCanvas(
+      let layers = scaleContentToFixedCanvas(
         withUpdate.layers,
         present.settings.width,
         present.settings.height,
       );
+      if (
+        'sizeMm' in action.object &&
+        action.object.sizeMm &&
+        action.object.sizeMm.w > 0
+      ) {
+        layers = markScaleRef(layers, action.id);
+      }
       return withHistory(state, { ...withUpdate, layers }, true);
     }
     case 'RESIZE_LINE_WITH_IMAGES': {
