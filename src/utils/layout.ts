@@ -259,17 +259,13 @@ export function lineOverlapsImage(
 
 /**
  * Calibration: the drawn line is the reference (real size = lengthMm).
- * Scale the underlay image(s) so the measured segment matches that size,
- * keep the line attached to the same place on the image, fit to canvas,
- * then save image sizeMm from the calibration (mm per pixel), not from screen px.
+ * Keep line and canvas geometry unchanged; only store sizeMm on the line and
+ * underlay image(s) so mm-per-px matches the measured segment.
  */
 export function resizeLineWithUnderlayImages(
   layers: Layer[],
   lineId: string,
-  _targetLengthPx: number,
   lengthMm: number,
-  canvasW: number,
-  canvasH: number,
 ): Layer[] | null {
   let line: Extract<CanvasObject, { type: 'line' | 'arrow' }> | null = null;
   for (const layer of layers) {
@@ -282,11 +278,7 @@ export function resizeLineWithUnderlayImages(
   if (!line) return null;
 
   const lineLenPx = Math.hypot(line.x2 - line.x1, line.y2 - line.y1) || 1;
-  // How much the drawing must grow/shrink so that this line equals lengthMm at 96 DPI.
-  const scale = Math.max(0.01, mmToPx(lengthMm) / lineLenPx);
-
-  const ox = (line.x1 + line.x2) / 2;
-  const oy = (line.y1 + line.y2) / 2;
+  const mmPerPx = Math.max(0.1, lengthMm) / lineLenPx;
 
   const underlayIds = new Set<string>();
   for (const layer of layers) {
@@ -300,57 +292,25 @@ export function resizeLineWithUnderlayImages(
   // Without an image under the line there is nothing to scale.
   if (underlayIds.size === 0) return null;
 
-  // Scale the drawing (images) by the line reference; move the line with them
-  // so it stays on the same feature — line is the ruler, image follows it.
-  const scaled = layers.map((layer) => ({
+  return layers.map((layer) => ({
     ...layer,
     objects: layer.objects.map((obj) => {
-      if (underlayIds.has(obj.id)) {
-        return scaleObjectAround(obj, ox, oy, scale);
-      }
       if (obj.id === lineId && (obj.type === 'line' || obj.type === 'arrow')) {
-        const next = scaleObjectAround(obj, ox, oy, scale) as Extract<
-          CanvasObject,
-          { type: 'line' | 'arrow' }
-        >;
-        return { ...next, sizeMm: { w: lengthMm, h: 0 }, calibrate: true };
+        return { ...obj, sizeMm: { w: lengthMm, h: 0 }, calibrate: true };
+      }
+      if (obj.type === 'image' && underlayIds.has(obj.id)) {
+        const b = getObjectBounds(obj);
+        return {
+          ...obj,
+          sizeMm: {
+            w: roundMm(b.w * mmPerPx),
+            h: roundMm(b.h * mmPerPx),
+          },
+        };
       }
       return obj;
     }),
   }));
-
-  const fitted = scaleContentToFixedCanvas(scaled, canvasW, canvasH);
-
-  // Persist physical size from calibration: mmPerPx from the reference line.
-  return fitted.map((layer) => {
-    const calLine = layer.objects.find(
-      (o) => o.id === lineId && (o.type === 'line' || o.type === 'arrow'),
-    ) as Extract<CanvasObject, { type: 'line' | 'arrow' }> | undefined;
-    const calLen = calLine
-      ? Math.hypot(calLine.x2 - calLine.x1, calLine.y2 - calLine.y1) || 1
-      : 1;
-    const mmPerPx = lengthMm / calLen;
-
-    return {
-      ...layer,
-      objects: layer.objects.map((obj) => {
-        if (obj.id === lineId && (obj.type === 'line' || obj.type === 'arrow')) {
-          return { ...obj, sizeMm: { w: lengthMm, h: 0 }, calibrate: true };
-        }
-        if (obj.type === 'image' && underlayIds.has(obj.id)) {
-          const b = getObjectBounds(obj);
-          return {
-            ...obj,
-            sizeMm: {
-              w: roundMm(b.w * mmPerPx),
-              h: roundMm(b.h * mmPerPx),
-            },
-          };
-        }
-        return obj;
-      }),
-    };
-  });
 }
 
 /**
@@ -448,15 +408,13 @@ export function pxSizeToMmCalibrated(
 }
 
 /**
- * Set a drawn line as the scale reference: scale all content so the line equals
- * lengthMm, fit to canvas, mark the line as scaleRef for future measurements.
+ * Set a drawn line as the scale reference for future measurements.
+ * Geometry and canvas stay as-is — only sizeMm / scaleRef metadata changes.
  */
 export function calibrateDrawingByLine(
   layers: Layer[],
   lineId: string,
   lengthMm: number,
-  canvasW: number,
-  canvasH: number,
 ): Layer[] | null {
   let line: Extract<CanvasObject, { type: 'line' | 'arrow' }> | null = null;
   for (const layer of layers) {
@@ -468,33 +426,7 @@ export function calibrateDrawingByLine(
   }
   if (!line) return null;
 
-  const lineLenPx = Math.hypot(line.x2 - line.x1, line.y2 - line.y1) || 1;
-  const targetPx = mmToPx(Math.max(0.1, lengthMm));
-  const scale = Math.max(0.01, targetPx / lineLenPx);
-  const ox = (line.x1 + line.x2) / 2;
-  const oy = (line.y1 + line.y2) / 2;
-
-  const scaled = layers.map((layer) => ({
-    ...layer,
-    objects: layer.objects.map((obj) => {
-      const next = scaleObjectAround(obj, ox, oy, scale);
-      if (next.type === 'line' || next.type === 'arrow') {
-        return {
-          ...next,
-          scaleRef: next.id === lineId,
-          sizeMm:
-            next.id === lineId
-              ? { w: lengthMm, h: 0 }
-              : next.sizeMm,
-        };
-      }
-      return next;
-    }),
-  }));
-
-  const fitted = scaleContentToFixedCanvas(scaled, canvasW, canvasH);
-
-  return fitted.map((layer) => ({
+  return layers.map((layer) => ({
     ...layer,
     objects: layer.objects.map((obj) => {
       if (obj.id === lineId && (obj.type === 'line' || obj.type === 'arrow')) {

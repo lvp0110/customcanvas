@@ -2,6 +2,7 @@ import type { CanvasObject, FillStyle, Layer, Point, SizeMm, StrokeStyle } from 
 import { getObjectBounds } from './draw';
 import { uid } from './id';
 import { pxSizeToMmCalibrated } from './layout';
+import { getStoredTheme, THEME_CANVAS } from './theme';
 import { roundMm } from './units';
 
 export const SHAPE_STROKE: StrokeStyle = {
@@ -12,6 +13,10 @@ export const SHAPE_STROKE: StrokeStyle = {
   lineJoin: 'miter',
   dash: [],
 };
+
+function themeStroke(): StrokeStyle {
+  return { ...SHAPE_STROKE, color: THEME_CANVAS[getStoredTheme()].ink };
+}
 
 export const SHAPE_FILL: FillStyle = {
   color: '#000000',
@@ -95,10 +100,10 @@ export function buildShapeFromBounds(
   kind: DrawShapeKind,
   bounds: { x: number; y: number; w: number; h: number },
   sizeMm: SizeMm,
-  options?: { sides?: number; id?: string },
+  options?: { sides?: number; id?: string; stroke?: StrokeStyle },
 ): CanvasObject {
   const { x, y, w, h } = bounds;
-  const style = { ...SHAPE_STROKE };
+  const style = { ...themeStroke(), ...options?.stroke };
   const fill = { ...SHAPE_FILL };
   const sides = Math.max(3, options?.sides ?? 6);
 
@@ -307,7 +312,7 @@ export function polygonFromClosedLines(
     id: uid('poly'),
     type: 'polygon',
     points: loop.points,
-    style: { ...SHAPE_STROKE },
+    style: themeStroke(),
     fill: { ...SHAPE_FILL },
     closed: true,
   };
@@ -425,7 +430,7 @@ export function fillCirclesEvenly(
         y,
         w,
         h,
-        style: { ...SHAPE_STROKE },
+        style: themeStroke(),
         fill: { ...SECTION_FILL },
         sizeMm: { w: roundMm(D), h: roundMm(D) },
         section: true,
@@ -482,7 +487,7 @@ function placeCircleGrid(
         y,
         w,
         h,
-        style: { ...SHAPE_STROKE },
+        style: themeStroke(),
         fill: { ...SECTION_FILL },
         sizeMm: { w: roundMm(D), h: roundMm(D) },
         section: true,
@@ -664,7 +669,7 @@ export function fillShapeWithSections(
           y,
           w,
           h,
-          style: { ...SHAPE_STROKE },
+          style: themeStroke(),
           fill: { ...SECTION_FILL },
           sizeMm: {
             w: roundMm(cellWmm),

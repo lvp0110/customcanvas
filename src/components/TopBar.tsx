@@ -1,15 +1,41 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Grid3x3,
   Magnet,
+  Moon,
   Redo2,
+  Sun,
   Trash2,
   Undo2,
 } from 'lucide-react';
 import { useCanvas } from '../store/CanvasContext';
+import { applyTheme, getStoredTheme, THEME_CANVAS, type Theme } from '../utils/theme';
 
 export function TopBar() {
   const { state, canUndo, canRedo, dispatch, undo, redo } = useCanvas();
+  const [theme, setTheme] = useState<Theme>(() => getStoredTheme());
+  const themeReadyRef = useRef(false);
+
+  useEffect(() => {
+    applyTheme(theme);
+    const { background, ink } = THEME_CANVAS[theme];
+
+    if (!themeReadyRef.current) {
+      themeReadyRef.current = true;
+      dispatch({ type: 'SET_SETTINGS', patch: { background } });
+      dispatch({ type: 'SET_STROKE', patch: { color: ink } });
+      return;
+    }
+
+    const fromInk = THEME_CANVAS[theme === 'dark' ? 'light' : 'dark'].ink;
+    dispatch({ type: 'SET_SETTINGS', patch: { background } });
+    dispatch({
+      type: 'REMAP_THEME_COLORS',
+      fromInk,
+      toInk: ink,
+    });
+  }, [theme, dispatch]);
 
   const exportPng = () => {
     const canvas = document.querySelector('.stage-canvas') as HTMLCanvasElement | null;
@@ -87,6 +113,27 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        <div className="theme-toggle" role="group" aria-label="Тема">
+          <button
+            type="button"
+            className={`icon-btn tiny ${theme === 'light' ? 'active' : ''}`}
+            title="Светлая тема"
+            aria-pressed={theme === 'light'}
+            onClick={() => setTheme('light')}
+          >
+            <Sun size={14} />
+          </button>
+          <button
+            type="button"
+            className={`icon-btn tiny ${theme === 'dark' ? 'active' : ''}`}
+            title="Тёмная тема"
+            aria-pressed={theme === 'dark'}
+            onClick={() => setTheme('dark')}
+          >
+            <Moon size={14} />
+          </button>
+        </div>
+        <div className="sep" />
         <button type="button" className="text-btn" onClick={exportPng}>
           <Download size={14} /> PNG
         </button>

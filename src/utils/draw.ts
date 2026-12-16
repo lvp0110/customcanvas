@@ -180,9 +180,10 @@ export function drawGrid(
   width: number,
   height: number,
   size: number,
+  dark = false,
 ) {
   ctx.save();
-  ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = 0; x <= width; x += size) {

@@ -39,7 +39,7 @@ import {
   type CircleLayoutPrefer,
   type SectionShape,
 } from '../utils/shapes';
-import { mmToPx } from '../utils/units';
+import { getStoredTheme, remapThemeInkOnLayers, THEME_CANVAS } from '../utils/theme';
 
 const MAX_HISTORY = 50;
 
@@ -71,12 +71,13 @@ function createLayer(name: string, objects: CanvasObject[] = []): Layer {
 
 function createInitialState(): AppState {
   const layer = createLayer('Слой 1');
+  const themeCanvas = THEME_CANVAS[getStoredTheme()];
   return {
     layers: [layer],
     activeLayerId: layer.id,
     selectedIds: [],
     tool: 'select',
-    stroke: defaultStroke,
+    stroke: { ...defaultStroke, color: themeCanvas.ink },
     fill: defaultFill,
     fontSize: 24,
     fontFamily: 'DM Sans, sans-serif',
@@ -86,7 +87,7 @@ function createInitialState(): AppState {
     settings: {
       width: 1280,
       height: 720,
-      background: '#ffffff',
+      background: themeCanvas.background,
       showGrid: true,
       gridSize: 20,
       snapToGrid: false,
@@ -155,6 +156,7 @@ type Action =
   | { type: 'UPDATE_LAYER'; id: string; patch: Partial<Layer>; pushHistory?: boolean }
   | { type: 'REORDER_LAYER'; id: string; direction: 'up' | 'down' }
   | { type: 'PUSH_COLOR'; color: string }
+  | { type: 'REMAP_THEME_COLORS'; fromInk: string; toInk: string }
   | { type: 'UNDO' }
   | { type: 'REDO' }
   | { type: 'REPLACE_LAYERS'; layers: Layer[]; pushHistory?: boolean };
@@ -571,10 +573,7 @@ function reducer(state: StoreState, action: Action): StoreState {
       const layers = resizeLineWithUnderlayImages(
         present.layers,
         action.lineId,
-        mmToPx(lengthMm),
         lengthMm,
-        present.settings.width,
-        present.settings.height,
       );
       if (!layers) return state;
       return withHistory(state, { ...present, layers }, true);
@@ -585,8 +584,6 @@ function reducer(state: StoreState, action: Action): StoreState {
         present.layers,
         action.lineId,
         lengthMm,
-        present.settings.width,
-        present.settings.height,
       );
       if (!layers) return state;
       return withHistory(
@@ -595,7 +592,6 @@ function reducer(state: StoreState, action: Action): StoreState {
           ...present,
           layers,
           selectedIds: [action.lineId],
-          view: { zoom: 1, offsetX: 0, offsetY: 0 },
         },
         true,
       );
@@ -605,10 +601,7 @@ function reducer(state: StoreState, action: Action): StoreState {
       const scaled = resizeLineWithUnderlayImages(
         present.layers,
         action.lineId,
-        mmToPx(lengthMm),
         lengthMm,
-        present.settings.width,
-        present.settings.height,
       );
       if (!scaled) return state;
       const layers = applyScaleCalibration(scaled, action.lineId);
@@ -732,6 +725,21 @@ function reducer(state: StoreState, action: Action): StoreState {
         ...present.recentColors.filter((c) => c !== action.color),
       ].slice(0, 12);
       return { ...state, present: { ...present, recentColors } };
+    }
+    case 'REMAP_THEME_COLORS': {
+      const layers = remapThemeInkOnLayers(
+        present.layers,
+        action.fromInk,
+        action.toInk,
+      );
+      return {
+        ...state,
+        present: {
+          ...present,
+          layers,
+          stroke: { ...present.stroke, color: action.toInk },
+        },
+      };
     }
     case 'REPLACE_LAYERS': {
       return withHistory(

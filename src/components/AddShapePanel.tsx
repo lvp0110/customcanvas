@@ -69,6 +69,8 @@ export function AddShapePanel() {
   const [widthMm, setWidthMm] = useState<number | ''>('');
   const [heightMm, setHeightMm] = useState<number | ''>('');
   const [lineLengthMm, setLineLengthMm] = useState<number | ''>('');
+  const [sectionWMm, setSectionWMm] = useState<number | ''>('');
+  const [sectionHMm, setSectionHMm] = useState<number | ''>('');
 
   const kind: ShapeKind = (() => {
     if (
@@ -164,12 +166,9 @@ export function AddShapePanel() {
       }
     }
 
-    if (isLineTool) {
-      setWidthMm('');
-      setHeightMm('');
-    } else {
-      setLineLengthMm('');
-    }
+    setWidthMm('');
+    setHeightMm('');
+    setLineLengthMm('');
   }, [
     selected,
     selectedIsLine,
@@ -235,8 +234,7 @@ export function AddShapePanel() {
     const len = Math.max(0.1, lengthMm);
     setLineLengthMm(roundMm(len));
 
-    // Scale whole drawing + fit canvas; this line becomes the scale reference
-    // so later lines use the same mm-per-px.
+    // Keep geometry; this line becomes the scale reference for later mm-per-px.
     dispatch({
       type: 'CALIBRATE_DRAWING_BY_LINE',
       lineId: selected.id,
@@ -244,25 +242,44 @@ export function AddShapePanel() {
     });
   };
 
-  const addByExactSize = () => {
+  const createShapeFromSize = (wMm: number, hMm: number) => {
     if (activeLayer.locked) {
       alert('Активный слой заблокирован');
       return;
     }
-    if (widthMm === '' || heightMm === '' || widthMm <= 0 || heightMm <= 0) {
-      alert('Укажите ширину и высоту');
-      return;
-    }
     if (!isShapeKind(kind)) return;
+    if (wMm <= 0 || hMm <= 0) return;
 
-    const { w, h } = sizeMmToPxCalibrated(widthMm, heightMm, layers);
+    const { w, h } = sizeMmToPxCalibrated(wMm, hMm, layers);
     const object = buildShapeFromBounds(
       kind,
       { x: 0, y: 0, w, h },
-      { w: widthMm, h: heightMm },
+      { w: wMm, h: hMm },
       { sides: polygonSides },
     );
     dispatch({ type: 'ADD_OBJECT_AND_FIT', object });
+    dispatch({ type: 'SET_SELECTED', ids: [object.id] });
+  };
+
+  const applyShapeSizeField = (next: {
+    wMm?: number | '';
+    hMm?: number | '';
+  }) => {
+    const w = next.wMm !== undefined ? next.wMm : widthMm;
+    const h = next.hMm !== undefined ? next.hMm : heightMm;
+
+    if (selectedIsEditableShape && !selectedIsLine) {
+      if (typeof next.wMm === 'number') updateSelectedSizeMm({ wMm: next.wMm });
+      else if (typeof next.hMm === 'number') updateSelectedSizeMm({ hMm: next.hMm });
+      return;
+    }
+
+    // Only create when nothing is selected — otherwise size fields are informational.
+    if (selected) return;
+
+    if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+      createShapeFromSize(w, h);
+    }
   };
 
   const sectionTarget = useMemo((): SectionTarget | null => {
@@ -305,6 +322,8 @@ export function AddShapePanel() {
       );
       return;
     }
+    setSectionWMm(preset.w);
+    setSectionHMm(preset.h);
     if (sectionTarget.kind === 'line-loop') {
       dispatch({
         type: 'TOGGLE_SHAPE_SECTIONS',
@@ -327,22 +346,16 @@ export function AddShapePanel() {
     gapMm?: number;
     circlePrefer?: CircleLayoutPrefer;
   }) => {
-    const hasActive =
+    const hasActiveSections =
       !!sectionParentIdForActive &&
-      SECTION_PRESETS.some((p) =>
-        shapeHasSectionPreset(
-          activeLayer.objects,
-          sectionParentIdForActive,
-          sectionPresetKey(p.w, p.h, p.shape),
-        ),
-      );
+      !!findActiveSectionPreset(activeLayer.objects, sectionParentIdForActive);
     dispatch({
       type: 'SET_SECTION_LAYOUT',
       insetMm: patch.insetMm,
       gapMm: patch.gapMm,
       circlePrefer: patch.circlePrefer,
       rebuildParentId:
-        hasActive && sectionParentIdForActive
+        hasActiveSections && sectionParentIdForActive
           ? sectionParentIdForActive
           : undefined,
     });
@@ -358,6 +371,56 @@ export function AddShapePanel() {
     ? parseSectionPreset(activeSectionPreset)
     : null;
   const circleSectionsActive = activeSectionParsed?.shape === 'circle';
+  const customRectActive = activeSectionParsed?.shape === 'rect';
+  const customCircleActive = activeSectionParsed?.shape === 'circle';
+
+  useEffect(() => {
+    if (!activeSectionPreset) return;
+    const parsed = parseSectionPreset(activeSectionPreset);
+    if (!parsed) return;
+    setSectionWMm(roundMm(parsed.w));
+    setSectionHMm(roundMm(parsed.h));
+  }, [activeSectionPreset]);
+
+  const applyCustomSections = (shape: 'rect' | 'circle') => {
+    // Same shape already filled → turn sections off (use active size so the key matches).
+    if (activeSectionParsed?.shape === shape && sectionParentIdForActive) {
+      toggleSections({
+        w: activeSectionParsed.w,
+        h: activeSectionParsed.h,
+        label:
+          shape === 'circle'
+            ? `Ø${activeSectionParsed.w}`
+            : `${activeSectionParsed.w}×${activeSectionParsed.h}`,
+        shape,
+      });
+      return;
+    }
+
+    if (sectionWMm === '' || sectionWMm <= 0) {
+      alert(shape === 'circle' ? 'Укажите диаметр секции' : 'Укажите ширину секции');
+      return;
+    }
+    const w = roundMm(sectionWMm);
+    const h =
+      shape === 'circle'
+        ? w
+        : sectionHMm === '' || sectionHMm <= 0
+          ? 0
+          : roundMm(sectionHMm);
+    if (shape === 'rect' && h <= 0) {
+      alert('Укажите высоту секции');
+      return;
+    }
+    setSectionWMm(w);
+    setSectionHMm(h);
+    toggleSections({
+      w,
+      h,
+      label: shape === 'circle' ? `Ø${w}` : `${w}×${h}`,
+      shape,
+    });
+  };
 
   const drawingActive =
     tool === kind &&
@@ -370,130 +433,119 @@ export function AddShapePanel() {
 
   return (
     <section className="panel add-shape-panel">
-      <h2 className="panel-title">Добавить фигуру</h2>
-      <p className="panel-lead">
-        Выберите фигуру и нарисуйте её на холсте. Размер появится в полях — его можно изменить.
-      </p>
+      <div className="add-shape-tools">
+        <h2 className="panel-title">Добавить фигуру</h2>
 
-      <div className="shape-kind-grid">
-        {SHAPES.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className={`shape-kind-btn ${tool === s.id ? 'active' : ''}`}
-            onClick={() => selectKind(s.id)}
-            title={s.label}
-          >
-            {s.icon}
-            <span>{s.label}</span>
-          </button>
-        ))}
+        <div className="shape-kind-grid">
+          {SHAPES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`shape-kind-btn ${tool === s.id ? 'active' : ''}`}
+              onClick={() => selectKind(s.id)}
+              title={s.label}
+            >
+              {s.icon}
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {drawingActive &&
+          (isLineTool
+            ? lineLengthMm === ''
+            : widthMm === '' && heightMm === '') && (
+          <p className="panel-hint">
+            {isLineTool
+              ? 'Проведите линию, задайте размер в мм — линия остаётся на месте, масштаб чертежа фиксируется; стыкуйте концы для контура'
+              : 'Нарисуйте на холсте или введите ширину и высоту — фигура появится сразу'}
+          </p>
+        )}
+
+        {kind === 'polygon' && (
+          <div className="field">
+            <label>Число сторон: {polygonSides}</label>
+            <input
+              type="range"
+              min={3}
+              max={12}
+              value={polygonSides}
+              onChange={(e) =>
+                dispatch({ type: 'SET_POLYGON_SIDES', sides: Number(e.target.value) })
+              }
+            />
+          </div>
+        )}
+
+        {isLineTool ? (
+          <div className="field">
+            <label>Размер линии, мм</label>
+            <input
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={lineLengthMm}
+              placeholder="нарисуйте на холсте"
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '') {
+                  setLineLengthMm('');
+                  return;
+                }
+                const n = Math.max(0.1, Number(v) || 0.1);
+                if (selectedIsLine && !selectedIsCalibrate) updateLineLength(n);
+                else setLineLengthMm(n);
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <div className="field">
+              <label>Ширина, мм</label>
+              <input
+                type="number"
+                min={0.1}
+                step={0.1}
+                value={widthMm}
+                placeholder="введите или нарисуйте"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === '') {
+                    setWidthMm('');
+                    return;
+                  }
+                  const n = Math.max(0.1, Number(v) || 0.1);
+                  setWidthMm(n);
+                  applyShapeSizeField({ wMm: n });
+                }}
+              />
+            </div>
+            <div className="field">
+              <label>Высота, мм</label>
+              <input
+                type="number"
+                min={0.1}
+                step={0.1}
+                value={heightMm}
+                placeholder="введите или нарисуйте"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === '') {
+                    setHeightMm('');
+                    return;
+                  }
+                  const n = Math.max(0.1, Number(v) || 0.1);
+                  setHeightMm(n);
+                  applyShapeSizeField({ hMm: n });
+                }}
+              />
+            </div>
+          </>
+        )}
       </div>
 
-      {drawingActive && (
-        <p className="panel-hint">
-          {isLineTool
-            ? 'Проведите линию, задайте размер в мм — масштаб чертежа зафиксируется; стыкуйте концы для контура'
-            : 'Тяните мышью рамку на холсте'}
-        </p>
-      )}
-
-      {kind === 'polygon' && (
-        <div className="field">
-          <label>Число сторон: {polygonSides}</label>
-          <input
-            type="range"
-            min={3}
-            max={12}
-            value={polygonSides}
-            onChange={(e) =>
-              dispatch({ type: 'SET_POLYGON_SIDES', sides: Number(e.target.value) })
-            }
-          />
-        </div>
-      )}
-
-      {isLineTool ? (
-        <div className="field">
-          <label>Размер линии, мм</label>
-          <input
-            type="number"
-            min={0.1}
-            step={0.1}
-            value={lineLengthMm}
-            placeholder="нарисуйте на холсте"
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === '') {
-                setLineLengthMm('');
-                return;
-              }
-              const n = Math.max(0.1, Number(v) || 0.1);
-              if (selectedIsLine && !selectedIsCalibrate) updateLineLength(n);
-              else setLineLengthMm(n);
-            }}
-          />
-        </div>
-      ) : (
-        <>
-          <div className="field">
-            <label>Ширина, мм</label>
-            <input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={widthMm}
-              placeholder="нарисуйте на холсте"
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === '') {
-                  setWidthMm('');
-                  return;
-                }
-                const n = Math.max(0.1, Number(v) || 0.1);
-                setWidthMm(n);
-                if (selectedIsEditableShape && !selectedIsLine) {
-                  updateSelectedSizeMm({ wMm: n });
-                }
-              }}
-            />
-          </div>
-          <div className="field">
-            <label>Высота, мм</label>
-            <input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={heightMm}
-              placeholder="нарисуйте на холсте"
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === '') {
-                  setHeightMm('');
-                  return;
-                }
-                const n = Math.max(0.1, Number(v) || 0.1);
-                setHeightMm(n);
-                if (selectedIsEditableShape && !selectedIsLine) {
-                  updateSelectedSizeMm({ hMm: n });
-                }
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="secondary-btn"
-            onClick={addByExactSize}
-            disabled={widthMm === '' || heightMm === ''}
-          >
-            Добавить по размеру
-          </button>
-        </>
-      )}
-
       <div className="section-fill-block">
-        <p className="section-fill-label">Секции внутри фигуры, мм</p>
+        <h2 className="panel-title">Секции внутри фигуры</h2>
         {sectionTarget?.kind === 'line-loop' && (
           <p className="panel-hint">Замкнутый контур из линий — можно заполнить</p>
         )}
@@ -525,10 +577,7 @@ export function AddShapePanel() {
             );
           })}
         </div>
-        <p className="section-fill-label" style={{ marginTop: 10 }}>
-          Круги, мм
-        </p>
-        <div className="section-fill-row">
+        <div className="section-fill-row" style={{ marginTop: 10 }}>
           {circlePresets.map((preset) => {
             const presetKey = sectionPresetKey(preset.w, preset.h, preset.shape);
             const active =
@@ -557,6 +606,87 @@ export function AddShapePanel() {
           })}
         </div>
 
+        <div className="field-row" style={{ marginTop: 10 }}>
+          <div className="field">
+            <label>{circleSectionsActive ? 'Диаметр' : 'Ширина'}</label>
+            <input
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={sectionWMm}
+              placeholder="мм"
+              disabled={!sectionTarget}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '') {
+                  setSectionWMm('');
+                  return;
+                }
+                const n = Math.max(0.1, Number(v) || 0.1);
+                setSectionWMm(n);
+                if (circleSectionsActive) setSectionHMm(n);
+              }}
+            />
+          </div>
+          <div className="field">
+            <label>Высота</label>
+            <input
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={sectionHMm}
+              placeholder="мм"
+              disabled={!sectionTarget || circleSectionsActive}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '') {
+                  setSectionHMm('');
+                  return;
+                }
+                setSectionHMm(Math.max(0.1, Number(v) || 0.1));
+              }}
+            />
+          </div>
+        </div>
+        <div className="section-fill-row">
+          <button
+            type="button"
+            className={`secondary-btn section-fill-btn ${customRectActive ? 'active' : ''}`}
+            disabled={
+              !sectionTarget ||
+              (!customRectActive &&
+                (sectionWMm === '' ||
+                  sectionWMm <= 0 ||
+                  sectionHMm === '' ||
+                  sectionHMm <= 0))
+            }
+            onClick={() => applyCustomSections('rect')}
+            title={
+              customRectActive
+                ? 'Выключить прямоугольные секции'
+                : 'Заполнить прямоугольными секциями'
+            }
+          >
+            Прямоугольники
+          </button>
+          <button
+            type="button"
+            className={`secondary-btn section-fill-btn ${customCircleActive ? 'active' : ''}`}
+            disabled={
+              !sectionTarget ||
+              (!customCircleActive && (sectionWMm === '' || sectionWMm <= 0))
+            }
+            onClick={() => applyCustomSections('circle')}
+            title={
+              customCircleActive
+                ? 'Выключить круглые секции'
+                : 'Заполнить кругами по диаметру (ширина)'
+            }
+          >
+            Круги Ø
+          </button>
+        </div>
+
         <div className="field" style={{ marginTop: 10 }}>
           <label>Отступ от края, мм</label>
           <input
@@ -564,7 +694,7 @@ export function AddShapePanel() {
             min={0}
             step={0.1}
             value={sectionInsetMm}
-            disabled={!sectionTarget || sectionTarget.kind === 'line-loop'}
+            disabled={!sectionTarget}
             onChange={(e) => {
               const n = Math.max(0, Number(e.target.value) || 0);
               updateSectionLayout({
@@ -582,7 +712,7 @@ export function AddShapePanel() {
             min={0}
             step={0.1}
             value={sectionGapMm}
-            disabled={!sectionTarget || sectionTarget.kind === 'line-loop'}
+            disabled={!sectionTarget}
             onChange={(e) => {
               const n = Math.max(0, Number(e.target.value) || 0);
               updateSectionLayout({
@@ -593,12 +723,6 @@ export function AddShapePanel() {
             }}
           />
         </div>
-        {circleSectionsActive && (
-          <p className="section-fill-label" style={{ marginTop: 4 }}>
-            Отступ задаёт внутренний контур; зазоры пересчитываются и круги
-            равномерно заполняют его
-          </p>
-        )}
       </div>
 
       <p className="panel-lead" style={{ marginTop: 12, marginBottom: 0 }}>

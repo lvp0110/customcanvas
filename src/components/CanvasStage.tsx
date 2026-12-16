@@ -65,7 +65,9 @@ export function CanvasStage() {
   const [pointerInfo, setPointerInfo] = useState({ x: 0, y: 0 });
   const [cursor, setCursor] = useState('default');
 
-  const { settings, selectedIds, layers, tool, polygonSides } = state;
+  const { settings, selectedIds, layers, tool, polygonSides, stroke } = state;
+  const darkCanvas = settings.background.toLowerCase() !== '#ffffff';
+  const lineStroke: StrokeStyle = { ...LINE_STROKE, color: stroke.color };
   const drawingLine = isLineLikeTool(tool);
   const drawingShape = isShapeTool(tool);
   const drawingAny = drawingLine || drawingShape;
@@ -161,7 +163,7 @@ export function CanvasStage() {
     ctx.fillRect(0, 0, settings.width, settings.height);
 
     if (settings.showGrid) {
-      drawGrid(ctx, settings.width, settings.height, settings.gridSize);
+      drawGrid(ctx, settings.width, settings.height, settings.gridSize, darkCanvas);
     }
 
     for (const layer of layers) {
@@ -201,7 +203,7 @@ export function CanvasStage() {
         ctx.restore();
       }
     }
-  }, [layers, settings, selectedIds, state.activeLayerId]);
+  }, [layers, settings, selectedIds, state.activeLayerId, darkCanvas]);
 
   useEffect(() => {
     void render();
@@ -313,9 +315,9 @@ export function CanvasStage() {
           x2: point.x,
           y2: point.y,
           style: {
-            ...LINE_STROKE,
+            ...lineStroke,
             dash: isScaleTool ? [6, 4] : [],
-            color: isScaleTool ? '#b42318' : '#000000',
+            color: isScaleTool ? '#b42318' : lineStroke.color,
           },
           calibrate: isScaleTool,
         };
@@ -348,6 +350,7 @@ export function CanvasStage() {
       const draft = buildShapeFromBounds(tool, bounds, sizeMm, {
         id: 'preview',
         sides: polygonSides,
+        stroke: lineStroke,
       });
       drawPreview(draft);
       return;
@@ -426,9 +429,9 @@ export function CanvasStage() {
           x2: point.x,
           y2: point.y,
           style: {
-            ...LINE_STROKE,
+            ...lineStroke,
             dash: isScaleTool ? [6, 4] : [],
-            color: isScaleTool ? '#b42318' : '#000000',
+            color: isScaleTool ? '#b42318' : lineStroke.color,
           },
           calibrate: isScaleTool,
         };
@@ -455,6 +458,7 @@ export function CanvasStage() {
         const sizeMm = pxSizeToMmCalibrated(bounds.w, bounds.h, layers);
         const object = buildShapeFromBounds(tool, bounds, sizeMm, {
           sides: polygonSides,
+          stroke: lineStroke,
         });
         dispatch({ type: 'ADD_OBJECT', object });
         dispatch({ type: 'SET_SELECTED', ids: [object.id] });
