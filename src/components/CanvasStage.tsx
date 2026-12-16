@@ -28,6 +28,7 @@ import {
   type DrawShapeKind,
 } from '../utils/shapes';
 import { roundMm } from '../utils/units';
+import { ZOOM_STEP, zoomViewAt } from '../utils/view';
 
 const LINE_STROKE: StrokeStyle = {
   color: '#000000',
@@ -61,11 +62,14 @@ export function CanvasStage() {
   const resizeStartBoundsRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const resizeObjectIdRef = useRef<string | null>(null);
   const drawStartRef = useRef<Point | null>(null);
+  const panningRef = useRef(false);
+  const panLastRef = useRef<Point | null>(null);
+  const spaceDownRef = useRef(false);
 
   const [pointerInfo, setPointerInfo] = useState({ x: 0, y: 0 });
   const [cursor, setCursor] = useState('default');
 
-  const { settings, selectedIds, layers, tool, polygonSides, stroke } = state;
+  const { settings, selectedIds, layers, tool, polygonSides, stroke, view } = state;
   const darkCanvas = settings.background.toLowerCase() !== '#ffffff';
   const lineStroke: StrokeStyle = { ...LINE_STROKE, color: stroke.color };
   const drawingLine = isLineLikeTool(tool);
@@ -96,21 +100,50 @@ export function CanvasStage() {
   }, [dispatch]);
 
   useEffect(() => {
-    setCursor(drawingAny ? 'crosshair' : 'default');
+    setCursor(
+      panningRef.current || spaceDownRef.current
+        ? 'grab'
+        : drawingAny
+          ? 'crosshair'
+          : 'default',
+    );
   }, [drawingAny]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const pivotX = e.clientX - rect.left;
+      const pivotY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
+      const next = zoomViewAt(view, view.zoom * factor, pivotX, pivotY);
+      dispatch({ type: 'SET_VIEW', patch: next });
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [dispatch, view]);
 
   const screenToCanvas = useCallback(
     (clientX: number, clientY: number): Point => {
-      const canvas = canvasRef.current;
-      if (!canvas) return { x: 0, y: 0 };
-      const rect = canvas.getBoundingClientRect();
-      const scaleX = rect.width / settings.width || 1;
-      const scaleY = rect.height / settings.height || 1;
-      const x = (clientX - rect.left) / scaleX;
-      const y = (clientY - rect.top) / scaleY;
+      const wrap = containerRef.current;
+      if (!wrap) return { x: 0, y: 0 };
+      const rect = wrap.getBoundingClientRect();
+      const zoom = view.zoom || 1;
+      const x = (clientX - rect.left - view.offsetX) / zoom;
+      const y = (clientY - rect.top - view.offsetY) / zoom;
       return snapPoint({ x, y }, settings.gridSize, settings.snapToGrid);
     },
-    [settings.width, settings.height, settings.gridSize, settings.snapToGrid],
+    [
+      settings.gridSize,
+      settings.snapToGrid,
+      view.zoom,
+      view.offsetX,
+      view.offsetY,
+    ],
   );
 
   /** Grid snap + snap to existing line endpoints (and optional extra points). */
@@ -142,7 +175,7 @@ export function CanvasStage() {
     if (!ctx) return;
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     drawObject(ctx, obj);
-    drawSizeLabel(ctx, obj, 1);
+    drawSizeLabel(ctx, obj, view.zoom);
     if (snapAt) drawEndpointSnapHint(ctx, snapAt);
   };
 
@@ -173,7 +206,7 @@ export function CanvasStage() {
     for (const layer of layers) {
       if (!layer.visible) continue;
       for (const obj of layer.objects) {
-        drawSizeLabel(ctx, obj, 1);
+        drawSizeLabel(ctx, obj, view.zoom);
       }
     }
 
@@ -203,7 +236,7 @@ export function CanvasStage() {
         ctx.restore();
       }
     }
-  }, [layers, settings, selectedIds, state.activeLayerId, darkCanvas]);
+  }, [layers, settings, selectedIds, state.activeLayerId, darkCanvas, view.zoom]);
 
   useEffect(() => {
     void render();
@@ -214,6 +247,11 @@ export function CanvasStage() {
       const tag = (e.target as HTMLElement)?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
+      if (e.code === 'Space' && !typing) {
+        e.preventDefault();
+        spaceDownRef.current = true;
+        setCursor('grab');
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         dispatch({ type: e.shiftKey ? 'REDO' : 'UNDO' });
@@ -232,13 +270,35 @@ export function CanvasStage() {
         dispatch({ type: 'SET_TOOL', tool: 'select' });
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        spaceDownRef.current = false;
+        if (!panningRef.current) {
+          setCursor(drawingAny ? 'crosshair' : 'default');
+        }
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dispatch]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [dispatch, drawingAny]);
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (activeLayer.locked) return;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
+
+    // Middle mouse or Space+drag: pan the view.
+    if (e.button === 1 || spaceDownRef.current) {
+      e.preventDefault();
+      panningRef.current = true;
+      panLastRef.current = { x: e.clientX, y: e.clientY };
+      setCursor('grabbing');
+      return;
+    }
+
+    if (activeLayer.locked) return;
 
     if (drawingLine) {
       const { point, snapped } = resolveLinePoint(e.clientX, e.clientY);
@@ -298,6 +358,21 @@ export function CanvasStage() {
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    if (panningRef.current && panLastRef.current) {
+      const dx = e.clientX - panLastRef.current.x;
+      const dy = e.clientY - panLastRef.current.y;
+      panLastRef.current = { x: e.clientX, y: e.clientY };
+      dispatch({
+        type: 'SET_VIEW',
+        patch: {
+          offsetX: view.offsetX + dx,
+          offsetY: view.offsetY + dy,
+        },
+      });
+      setCursor('grabbing');
+      return;
+    }
+
     if (drawingLine) {
       const start = drawStartRef.current;
       // While drawing: also snap end to this line's start (close shape).
@@ -409,6 +484,13 @@ export function CanvasStage() {
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    if (panningRef.current) {
+      panningRef.current = false;
+      panLastRef.current = null;
+      setCursor(spaceDownRef.current ? 'grab' : drawingAny ? 'crosshair' : 'default');
+      return;
+    }
+
     if (drawingLine && drawStartRef.current) {
       const start = drawStartRef.current;
       const { point } = resolveLinePoint(e.clientX, e.clientY, [
@@ -483,18 +565,28 @@ export function CanvasStage() {
         : '';
 
   return (
-    <div className="stage-wrap stage-wrap-fill" ref={containerRef}>
-      <div className="stage-scale stage-scale-fill">
+    <div
+      className="stage-wrap stage-wrap-fill"
+      ref={containerRef}
+      style={{ cursor }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
+      <div
+        className="stage-scale stage-view"
+        style={{
+          width: settings.width,
+          height: settings.height,
+          transform: `translate(${view.offsetX}px, ${view.offsetY}px) scale(${view.zoom})`,
+        }}
+      >
         <canvas
           ref={canvasRef}
           className="stage-canvas"
           width={settings.width}
           height={settings.height}
-          style={{ cursor }}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
         />
         <canvas
           ref={overlayRef}
@@ -506,6 +598,7 @@ export function CanvasStage() {
       <div className="pointer-badge">
         {pointerInfo.x}, {pointerInfo.y}
         {badgeHint}
+        {view.zoom !== 1 ? ` · ${Math.round(view.zoom * 100)}%` : ''}
       </div>
     </div>
   );

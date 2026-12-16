@@ -8,9 +8,12 @@ import {
   Sun,
   Trash2,
   Undo2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useCanvas } from '../store/CanvasContext';
 import { applyTheme, getStoredTheme, THEME_CANVAS, type Theme } from '../utils/theme';
+import { clampZoom, MAX_ZOOM, MIN_ZOOM, zoomViewAt, ZOOM_STEP } from '../utils/view';
 
 export function TopBar() {
   const { state, canUndo, canRedo, dispatch, undo, redo } = useCanvas();
@@ -36,6 +39,23 @@ export function TopBar() {
       toInk: ink,
     });
   }, [theme, dispatch]);
+
+  const { zoom, offsetX, offsetY } = state.view;
+  const { width: canvasW, height: canvasH } = state.settings;
+
+  const applyZoomFactor = (factor: number) => {
+    const next = zoomViewAt(
+      { zoom, offsetX, offsetY },
+      zoom * factor,
+      canvasW / 2,
+      canvasH / 2,
+    );
+    dispatch({ type: 'SET_VIEW', patch: next });
+  };
+
+  const resetZoom = () => {
+    dispatch({ type: 'SET_VIEW', patch: { zoom: 1, offsetX: 0, offsetY: 0 } });
+  };
 
   const exportPng = () => {
     const canvas = document.querySelector('.stage-canvas') as HTMLCanvasElement | null;
@@ -110,6 +130,35 @@ export function TopBar() {
         >
           <Magnet size={16} />
         </button>
+        <div className="sep" />
+        <div className="zoom-controls" role="group" aria-label="Масштаб">
+          <button
+            type="button"
+            className="icon-btn"
+            title="Уменьшить"
+            disabled={zoom <= MIN_ZOOM}
+            onClick={() => applyZoomFactor(1 / ZOOM_STEP)}
+          >
+            <ZoomOut size={16} />
+          </button>
+          <button
+            type="button"
+            className="zoom-label"
+            title="Сбросить масштаб (100%)"
+            onClick={resetZoom}
+          >
+            {Math.round(clampZoom(zoom) * 100)}%
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Увеличить"
+            disabled={zoom >= MAX_ZOOM}
+            onClick={() => applyZoomFactor(ZOOM_STEP)}
+          >
+            <ZoomIn size={16} />
+          </button>
+        </div>
       </div>
 
       <div className="topbar-right">

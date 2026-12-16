@@ -217,14 +217,28 @@ button {
   background: var(--danger-soft);
 }
 
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .zoom-label {
-  min-width: 56px;
+  min-width: 52px;
   height: 32px;
+  padding: 0 8px;
   border: 1px solid var(--panel-border);
   border-radius: 8px;
   background: var(--surface);
   font-family: var(--mono);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.zoom-label:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .text-btn {
@@ -265,6 +279,8 @@ button {
 
 .stage-wrap-fill {
   padding: 0;
+  display: block;
+  place-items: unset;
 }
 
 .stage-scale {
@@ -276,6 +292,23 @@ button {
   width: 100%;
   height: 100%;
   box-shadow: none;
+}
+
+.stage-view {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-shadow: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.stage-view .stage-canvas,
+.stage-view .stage-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .stage-canvas,
@@ -321,7 +354,8 @@ button {
 .panel {
   padding: 14px;
   border-bottom: 1px solid var(--panel-border);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   min-width: 0;
 }
 
@@ -396,6 +430,13 @@ button {
 
 .add-shape-panel {
   background: linear-gradient(180deg, var(--panel-wash) 0%, var(--panel) 100%);
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+.add-shape-panel > * {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .add-shape-tools {
@@ -454,8 +495,8 @@ button {
 
 .shape-kind-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
   margin-bottom: 12px;
 }
 
@@ -470,6 +511,16 @@ button {
   background: var(--surface);
   font-size: 12px;
   text-align: left;
+}
+
+.shape-kind-grid .shape-kind-btn {
+  aspect-ratio: 1;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  gap: 0;
 }
 
 .shape-kind-btn span {

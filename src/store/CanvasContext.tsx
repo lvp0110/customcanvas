@@ -466,7 +466,6 @@ function reducer(state: StoreState, action: Action): StoreState {
           ...withObject,
           layers,
           selectedIds: [],
-          view: { zoom: 1, offsetX: 0, offsetY: 0 },
         },
         true,
       );

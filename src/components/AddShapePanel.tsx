@@ -444,9 +444,9 @@ export function AddShapePanel() {
               className={`shape-kind-btn ${tool === s.id ? 'active' : ''}`}
               onClick={() => selectKind(s.id)}
               title={s.label}
+              aria-label={s.label}
             >
               {s.icon}
-              <span>{s.label}</span>
             </button>
           ))}
         </div>
