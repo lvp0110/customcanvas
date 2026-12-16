@@ -28,3 +28,22 @@ export function formatSizeMm(widthPx: number, heightPx: number): string {
 export function formatLengthMm(lengthPx: number): string {
   return `${formatMm(pxToMm(lengthPx))} мм`;
 }
+
+/** Area in m² from mm dimensions. Circles use diameter. */
+export function areaMmToM2(
+  widthMm: number,
+  heightMm: number,
+  circle = false,
+): number {
+  if (widthMm <= 0 || heightMm <= 0) return 0;
+  const mm2 = circle
+    ? Math.PI * (widthMm / 2) ** 2
+    : widthMm * heightMm;
+  return mm2 / 1_000_000;
+}
+
+export function formatAreaM2(areaM2: number, digits = 2): string {
+  const f = 10 ** digits;
+  const v = Math.round(areaM2 * f) / f;
+  return Number.isInteger(v) ? String(v) : v.toFixed(digits);
+}

@@ -1,5 +1,11 @@
 import type { CanvasObject, FillStyle, Layer, Point, StrokeStyle } from '../types';
-import { formatLengthMm, formatMm, formatSizeMm } from './units';
+import {
+  areaMmToM2,
+  formatAreaM2,
+  formatLengthMm,
+  formatMm,
+  formatSizeMm,
+} from './units';
 
 export function applyStroke(ctx: CanvasRenderingContext2D, style: StrokeStyle) {
   ctx.strokeStyle = style.color;
@@ -279,7 +285,7 @@ export function countSectionsBySize(
   return [...map.values()].sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h);
 }
 
-/** Legend on canvas: how many sections of each size type. */
+/** Legend on canvas: how many sections of each size type + total area. */
 export function drawSectionCounts(
   ctx: CanvasRenderingContext2D,
   layers: { objects: CanvasObject[]; visible?: boolean }[],
@@ -294,6 +300,12 @@ export function drawSectionCounts(
       ? `Ø${formatMm(c.w)} — ${c.count} шт`
       : `${formatMm(c.w)} × ${formatMm(c.h)} — ${c.count} шт`,
   );
+  const totalM2 = counts.reduce(
+    (sum, c) => sum + c.count * areaMmToM2(c.w, c.h, c.circle),
+    0,
+  );
+  const areaLine = `Площадь: ${formatAreaM2(totalM2)} м²`;
+
   const fontSize = 12;
   const titleSize = 11;
   const padX = 12;
@@ -306,12 +318,19 @@ export function drawSectionCounts(
   for (const line of lines) {
     maxText = Math.max(maxText, ctx.measureText(line).width);
   }
+  maxText = Math.max(maxText, ctx.measureText(areaLine).width);
   ctx.font = `600 ${titleSize}px "DM Sans", sans-serif`;
   maxText = Math.max(maxText, ctx.measureText(title).width);
 
   const boxW = maxText + padX * 2;
   const boxH =
-    padY * 2 + titleSize + 6 + lines.length * fontSize + (lines.length - 1) * lineGap;
+    padY * 2 +
+    titleSize +
+    6 +
+    lines.length * fontSize +
+    (lines.length - 1) * lineGap +
+    8 +
+    fontSize;
   const boxX = Math.max(12, canvasW - boxW - 12);
   const boxY = 12;
 
@@ -333,6 +352,10 @@ export function drawSectionCounts(
     ctx.fillText(line, boxX + padX, ty);
     ty += fontSize + lineGap;
   }
+
+  ty += 4;
+  ctx.fillStyle = '#9db5a5';
+  ctx.fillText(areaLine, boxX + padX, ty);
   ctx.restore();
 }
 

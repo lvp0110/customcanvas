@@ -21,6 +21,7 @@ import { moveObject } from '../utils/draw';
 import {
   applyScaleCalibration,
   calibrateDrawingByLine,
+  findLockedScaleImage,
   hasLockedCalibration,
   markScaleRef,
   prepareObjectForCalibratedCanvas,
@@ -418,19 +419,26 @@ function reducer(state: StoreState, action: Action): StoreState {
       );
     }
     case 'ADD_OBJECT_AND_FIT': {
-      // After scale is locked — place the shape in that scale, keep existing content.
+      // Scale already locked — size in that scale; refit to canvas unless a plan image is locked.
       if (hasLockedCalibration(present.layers)) {
         const object = prepareObjectForCalibratedCanvas(
           action.object,
           present.layers,
         );
-        const next = updateActiveLayer(present, (layer) => ({
+        const withObject = updateActiveLayer(present, (layer) => ({
           ...layer,
           objects: [...layer.objects, object],
         }));
+        const layers = findLockedScaleImage(present.layers)
+          ? withObject.layers
+          : scaleContentToFixedCanvas(
+              withObject.layers,
+              present.settings.width,
+              present.settings.height,
+            );
         return withHistory(
           state,
-          { ...next, selectedIds: [], tool: 'select' },
+          { ...withObject, layers, selectedIds: [], tool: 'select' },
           true,
         );
       }
@@ -470,8 +478,8 @@ function reducer(state: StoreState, action: Action): StoreState {
       ) {
         return state;
       }
-      // Keep calibrated drawing size fixed — only update the viewport box.
-      if (hasLockedCalibration(present.layers)) {
+      // Locked plan image: keep drawing pixels fixed, only resize the viewport box.
+      if (findLockedScaleImage(present.layers)) {
         return {
           ...state,
           present: {
@@ -548,7 +556,7 @@ function reducer(state: StoreState, action: Action): StoreState {
           action.object,
           present.layers,
         );
-        const next = {
+        const withUpdate = {
           ...present,
           layers: present.layers.map((layer) => ({
             ...layer,
@@ -557,7 +565,14 @@ function reducer(state: StoreState, action: Action): StoreState {
             ),
           })),
         };
-        return withHistory(state, next, true);
+        const layers = findLockedScaleImage(present.layers)
+          ? withUpdate.layers
+          : scaleContentToFixedCanvas(
+              withUpdate.layers,
+              present.settings.width,
+              present.settings.height,
+            );
+        return withHistory(state, { ...withUpdate, layers }, true);
       }
 
       const withUpdate = {
