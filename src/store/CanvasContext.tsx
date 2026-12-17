@@ -85,7 +85,8 @@ function createInitialState(): AppState {
     fontFamily: 'DM Sans, sans-serif',
     polygonSides: 6,
     sectionInsetMm: 0,
-    sectionGapMm: 0,
+    sectionGapXMm: 0,
+    sectionGapYMm: 0,
     settings: {
       width: 1280,
       height: 720,
@@ -117,7 +118,8 @@ type Action =
   | {
       type: 'SET_SECTION_LAYOUT';
       insetMm?: number;
-      gapMm?: number;
+      gapXMm?: number;
+      gapYMm?: number;
       /** Rebuild sections for this parent after layout change. */
       rebuildParentId?: string;
       /** For circles: which field the user edited (even re-pack). */
@@ -211,14 +213,19 @@ function reducer(state: StoreState, action: Action): StoreState {
         action.insetMm !== undefined
           ? Math.max(0, action.insetMm)
           : present.sectionInsetMm;
-      const gapMm =
-        action.gapMm !== undefined
-          ? Math.max(0, action.gapMm)
-          : present.sectionGapMm;
+      const gapXMm =
+        action.gapXMm !== undefined
+          ? Math.max(0, action.gapXMm)
+          : present.sectionGapXMm;
+      const gapYMm =
+        action.gapYMm !== undefined
+          ? Math.max(0, action.gapYMm)
+          : present.sectionGapYMm;
       let nextPresent: AppState = {
         ...present,
         sectionInsetMm: insetMm,
-        sectionGapMm: gapMm,
+        sectionGapXMm: gapXMm,
+        sectionGapYMm: gapYMm,
       };
 
       if (action.rebuildParentId) {
@@ -239,13 +246,13 @@ function reducer(state: StoreState, action: Action): StoreState {
             l.id === active.id ? { ...l, objects: withoutOld } : l,
           );
           const circlePrefer = action.circlePrefer ?? 'gap';
-          // Circles: keep diameter, redistribute evenly; update both fields from result.
+          // Circles: keep diameter, redistribute evenly; update fields from result.
           const filled = fillShapeWithSections(
             parent,
             sectionMm,
             layersForFill,
             preset,
-            { insetMm, gapMm },
+            { insetMm, gapXMm, gapYMm },
             sectionMm.shape,
             false,
             circlePrefer,
@@ -253,7 +260,8 @@ function reducer(state: StoreState, action: Action): StoreState {
           nextPresent = {
             ...nextPresent,
             sectionInsetMm: filled.insetMm,
-            sectionGapMm: filled.gapMm,
+            sectionGapXMm: filled.gapXMm,
+            sectionGapYMm: filled.gapYMm,
             layers: nextPresent.layers.map((l) =>
               l.id === active.id
                 ? { ...l, objects: [...withoutOld, ...filled.objects] }
@@ -394,7 +402,8 @@ function reducer(state: StoreState, action: Action): StoreState {
         preset,
         {
           insetMm: present.sectionInsetMm,
-          gapMm: present.sectionGapMm,
+          gapXMm: present.sectionGapXMm,
+          gapYMm: present.sectionGapYMm,
         },
         sectionShape,
       );
@@ -410,8 +419,10 @@ function reducer(state: StoreState, action: Action): StoreState {
           ...next,
           sectionInsetMm:
             sectionShape === 'circle' ? filled.insetMm : present.sectionInsetMm,
-          sectionGapMm:
-            sectionShape === 'circle' ? filled.gapMm : present.sectionGapMm,
+          sectionGapXMm:
+            sectionShape === 'circle' ? filled.gapXMm : present.sectionGapXMm,
+          sectionGapYMm:
+            sectionShape === 'circle' ? filled.gapYMm : present.sectionGapYMm,
           selectedIds: [parentId],
           tool: 'select',
         },

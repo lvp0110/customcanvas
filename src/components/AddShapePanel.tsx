@@ -63,7 +63,8 @@ export function AddShapePanel() {
     polygonSides,
     layers,
     sectionInsetMm,
-    sectionGapMm,
+    sectionGapXMm,
+    sectionGapYMm,
   } = state;
 
   const [widthMm, setWidthMm] = useState<number | ''>('');
@@ -343,7 +344,8 @@ export function AddShapePanel() {
 
   const updateSectionLayout = (patch: {
     insetMm?: number;
-    gapMm?: number;
+    gapXMm?: number;
+    gapYMm?: number;
     circlePrefer?: CircleLayoutPrefer;
   }) => {
     const hasActiveSections =
@@ -352,7 +354,8 @@ export function AddShapePanel() {
     dispatch({
       type: 'SET_SECTION_LAYOUT',
       insetMm: patch.insetMm,
-      gapMm: patch.gapMm,
+      gapXMm: patch.gapXMm,
+      gapYMm: patch.gapYMm,
       circlePrefer: patch.circlePrefer,
       rebuildParentId:
         hasActiveSections && sectionParentIdForActive
@@ -699,29 +702,52 @@ export function AddShapePanel() {
               const n = Math.max(0, Number(e.target.value) || 0);
               updateSectionLayout({
                 insetMm: n,
-                gapMm: sectionGapMm,
+                gapXMm: sectionGapXMm,
+                gapYMm: sectionGapYMm,
                 circlePrefer: 'inset',
               });
             }}
           />
         </div>
-        <div className="field">
-          <label>Зазор между секциями, мм</label>
-          <input
-            type="number"
-            min={0}
-            step={0.1}
-            value={sectionGapMm}
-            disabled={!sectionTarget}
-            onChange={(e) => {
-              const n = Math.max(0, Number(e.target.value) || 0);
-              updateSectionLayout({
-                insetMm: sectionInsetMm,
-                gapMm: n,
-                circlePrefer: 'gap',
-              });
-            }}
-          />
+        <div className="field-row">
+          <div className="field">
+            <label>Зазор по горизонтали, мм</label>
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              value={sectionGapXMm}
+              disabled={!sectionTarget}
+              onChange={(e) => {
+                const n = Math.max(0, Number(e.target.value) || 0);
+                updateSectionLayout({
+                  insetMm: sectionInsetMm,
+                  gapXMm: n,
+                  gapYMm: sectionGapYMm,
+                  circlePrefer: 'gap',
+                });
+              }}
+            />
+          </div>
+          <div className="field">
+            <label>Зазор по вертикали, мм</label>
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              value={sectionGapYMm}
+              disabled={!sectionTarget}
+              onChange={(e) => {
+                const n = Math.max(0, Number(e.target.value) || 0);
+                updateSectionLayout({
+                  insetMm: sectionInsetMm,
+                  gapXMm: sectionGapXMm,
+                  gapYMm: n,
+                  circlePrefer: 'gap',
+                });
+              }}
+            />
+          </div>
         </div>
       </div>
 

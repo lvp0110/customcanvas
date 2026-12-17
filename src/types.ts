@@ -179,8 +179,10 @@ export interface AppState {
   polygonSides: number;
   /** Inset from parent edge when placing sections, mm. */
   sectionInsetMm: number;
-  /** Gap between neighboring sections, mm. */
-  sectionGapMm: number;
+  /** Horizontal gap between neighboring sections, mm. */
+  sectionGapXMm: number;
+  /** Vertical gap between neighboring sections, mm. */
+  sectionGapYMm: number;
   settings: CanvasSettings;
   view: ViewState;
   recentColors: string[];
