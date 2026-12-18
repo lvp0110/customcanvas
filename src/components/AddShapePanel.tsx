@@ -73,6 +73,9 @@ export function AddShapePanel() {
     sectionInsetXMm,
     sectionInsetYMm,
     sectionCenterInset,
+    sectionCenterSize,
+    sectionSizeFloorXMm,
+    sectionSizeFloorYMm,
     sectionGapXMm,
     sectionGapYMm,
   } = state;
@@ -404,6 +407,7 @@ export function AddShapePanel() {
     gapXMm?: number;
     gapYMm?: number;
     centerInset?: boolean;
+    centerSize?: boolean;
     circlePrefer?: CircleLayoutPrefer;
   }) => {
     const hasActiveSections =
@@ -416,6 +420,7 @@ export function AddShapePanel() {
       gapXMm: patch.gapXMm,
       gapYMm: patch.gapYMm,
       centerInset: patch.centerInset,
+      centerSize: patch.centerSize,
       circlePrefer: patch.circlePrefer,
       rebuildParentId:
         hasActiveSections && sectionParentIdForActive
@@ -429,6 +434,21 @@ export function AddShapePanel() {
     updateSectionLayout({
       centerInset: true,
       circlePrefer: 'gap',
+    });
+  };
+
+  const toggleSectionSizeCenter = () => {
+    if (!customRectActive) return;
+    if (sectionCenterSize) {
+      updateSectionLayout({
+        insetXMm: sectionSizeFloorXMm,
+        insetYMm: sectionSizeFloorYMm,
+        centerSize: false,
+      });
+      return;
+    }
+    updateSectionLayout({
+      centerSize: true,
     });
   };
 
@@ -724,7 +744,7 @@ export function AddShapePanel() {
             />
           </div>
         </div>
-        <div className="section-fill-row">
+        <div className="section-fill-row section-fill-row-center">
           <button
             type="button"
             className={`secondary-btn section-fill-btn ${customRectActive ? 'active' : ''}`}
@@ -744,6 +764,25 @@ export function AddShapePanel() {
             }
           >
             Прямоугольники
+          </button>
+          <button
+            type="button"
+            className={`secondary-btn section-center-btn ${sectionCenterSize ? 'active' : ''}`}
+            disabled={!customRectActive}
+            onClick={toggleSectionSizeCenter}
+            title={
+              sectionCenterSize
+                ? 'Выключить центровку размеров секций'
+                : 'Центровать размеры секций'
+            }
+            aria-label={
+              sectionCenterSize
+                ? 'Выключить центровку размеров секций'
+                : 'Центровать размеры секций'
+            }
+            aria-pressed={sectionCenterSize}
+          >
+            <AlignHorizontalSpaceAround size={16} />
           </button>
           <button
             type="button"
@@ -780,6 +819,7 @@ export function AddShapePanel() {
                   gapXMm: sectionGapXMm,
                   gapYMm: sectionGapYMm,
                   centerInset: false,
+                  centerSize: false,
                   circlePrefer: 'inset',
                 });
               }}
@@ -801,6 +841,7 @@ export function AddShapePanel() {
                   gapXMm: sectionGapXMm,
                   gapYMm: sectionGapYMm,
                   centerInset: false,
+                  centerSize: false,
                   circlePrefer: 'inset',
                 });
               }}

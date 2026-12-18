@@ -46,8 +46,10 @@ export type SectionLayout = {
   gapYMm?: number;
   /** @deprecated Use gapXMm / gapYMm. */
   gapMm?: number;
-  /** Keep full section sizes and equalize opposite edge insets. */
+  /** Center sections by gaps and insets. Works for every section type. */
   centerInset?: boolean;
+  /** Rectangle-only: recalculate right/bottom remainder and spread it evenly. */
+  centerSize?: boolean;
 };
 
 export type SectionShape = 'rect' | 'circle';
@@ -420,8 +422,117 @@ function countFullSections(avail: number, size: number, gap: number): number {
 }
 
 /**
- * Place only full-size rect sections and split leftover space equally:
- * left = right, top = bottom. Current inset is the minimum margin.
+ * Split a right/bottom remainder onto both sides of one axis.
+ * User gap stays unchanged; leftover size becomes equal edge sections.
+ */
+function sizeCenteredAxis(
+  avail: number,
+  size: number,
+  gap: number,
+): number[] {
+  const full = countFullSections(avail, size, gap);
+  if (full < 1) return [];
+  const used = full * size + (full - 1) * gap;
+  const leftover = avail - used;
+  if (leftover < 0.1) return Array.from({ length: full }, () => size);
+
+  const edgeGaps = 2 * gap;
+  const piece = (leftover - edgeGaps) / 2;
+  if (piece >= 0.1) {
+    return [piece, ...Array.from({ length: full }, () => size), piece];
+  }
+
+  // Remainder is too small for two gapped edge sections. Keep the user gap
+  // and split the leftover itself, without inventing a larger gap.
+  const plainPiece = leftover / 2;
+  if (plainPiece >= 0.1 && gap <= 1e-6) {
+    return [plainPiece, ...Array.from({ length: full }, () => size), plainPiece];
+  }
+  return Array.from({ length: full }, () => size);
+}
+
+/**
+ * Rectangle size centering.
+ * A remainder section on the right or bottom is recalculated and split evenly
+ * onto the opposite sides. Gaps stay exactly as entered.
+ */
+function fillRectsSizeCentered(
+  parent: CanvasObject,
+  sectionMm: { w: number; h: number },
+  layers: Layer[],
+  preset: string | undefined,
+  layout: SectionLayout,
+): SectionFillResult {
+  const { gapX, gapY } = layoutGaps(layout);
+  const { insetX, insetY } = layoutInsets(layout);
+  const empty: SectionFillResult = {
+    objects: [],
+    ...insetResult(insetX, insetY),
+    gapXMm: gapX,
+    gapYMm: gapY,
+  };
+  if (!canFillWithSections(parent)) return empty;
+
+  const bounds = getObjectBounds(parent);
+  if (bounds.w < 1 || bounds.h < 1) return empty;
+
+  const parentMm = parentSizeMm(parent, layers, bounds);
+  const sectionW = Math.max(0.1, sectionMm.w);
+  const sectionH = Math.max(0.1, sectionMm.h);
+  const mppX = parentMm.w / bounds.w;
+  const mppY = parentMm.h / bounds.h;
+  const presetKey = preset ?? sectionPresetKey(sectionW, sectionH, 'rect');
+
+  const widths = sizeCenteredAxis(parentMm.w - 2 * insetX, sectionW, gapX);
+  const heights = sizeCenteredAxis(parentMm.h - 2 * insetY, sectionH, gapY);
+  if (!widths.length || !heights.length) return empty;
+
+  const cells: CanvasObject[] = [];
+  let yMm = insetY;
+  for (let row = 0; row < heights.length; row++) {
+    const cellHmm = heights[row];
+    let xMm = insetX;
+    for (let col = 0; col < widths.length; col++) {
+      const cellWmm = widths[col];
+      const x = bounds.x + xMm / mppX;
+      const y = bounds.y + yMm / mppY;
+      const w = cellWmm / mppX;
+      const h = cellHmm / mppY;
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      if (pointInsideShape(parent, { x: cx, y: cy })) {
+        cells.push({
+          id: uid('rect'),
+          type: 'rect',
+          x,
+          y,
+          w,
+          h,
+          style: themeStroke(),
+          fill: { ...SECTION_FILL },
+          sizeMm: { w: roundMm(cellWmm), h: roundMm(cellHmm) },
+          section: true,
+          parentId: parent.id,
+          sectionPreset: presetKey,
+        });
+      }
+      xMm += cellWmm + gapX;
+    }
+    yMm += cellHmm + gapY;
+  }
+
+  if (!cells.length) return empty;
+  return {
+    objects: cells,
+    ...insetResult(insetX, insetY),
+    gapXMm: gapX,
+    gapYMm: gapY,
+  };
+}
+
+/**
+ * Gap/inset centering for rectangles.
+ * Full section sizes stay unchanged; leftover space is split into equal margins.
  */
 function fillRectsCentered(
   parent: CanvasObject,
@@ -775,6 +886,11 @@ export function fillShapeWithSections(
         );
   }
 
+  // Size centering splits a right/bottom remainder onto both sides and keeps
+  // the entered gaps. Gap centering is a separate full-size margin layout.
+  if (layout.centerSize) {
+    return fillRectsSizeCentered(parent, sectionMm, layers, preset, layout);
+  }
   if (layout.centerInset) {
     return fillRectsCentered(parent, sectionMm, layers, preset, layout);
   }

@@ -185,8 +185,14 @@ export interface AppState {
   sectionInsetFloorXMm: number;
   /** Minimum top/bottom inset captured when centering, mm. */
   sectionInsetFloorYMm: number;
-  /** Keep full section sizes and equalize opposite edge insets. */
+  /** Center sections by gaps and insets. Works for every section type. */
   sectionCenterInset: boolean;
+  /** Rectangle-only: recalculate right/bottom remainder and spread it evenly. */
+  sectionCenterSize: boolean;
+  /** Left/right inset captured when rectangle size centering was turned on. */
+  sectionSizeFloorXMm: number;
+  /** Top/bottom inset captured when rectangle size centering was turned on. */
+  sectionSizeFloorYMm: number;
   /** Horizontal gap between neighboring sections, mm. */
   sectionGapXMm: number;
   /** Vertical gap between neighboring sections, mm. */

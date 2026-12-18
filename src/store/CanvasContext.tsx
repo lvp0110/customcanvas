@@ -89,6 +89,9 @@ function createInitialState(): AppState {
     sectionInsetFloorXMm: 0,
     sectionInsetFloorYMm: 0,
     sectionCenterInset: false,
+    sectionCenterSize: false,
+    sectionSizeFloorXMm: 0,
+    sectionSizeFloorYMm: 0,
     sectionGapXMm: 0,
     sectionGapYMm: 0,
     settings: {
@@ -125,8 +128,10 @@ type Action =
       insetYMm?: number;
       gapXMm?: number;
       gapYMm?: number;
-      /** Keep full section sizes and equalize opposite insets. */
+      /** Center sections by gaps and insets. */
       centerInset?: boolean;
+      /** Rectangle-only size centering. */
+      centerSize?: boolean;
       /** Rebuild sections for this parent after layout change. */
       rebuildParentId?: string;
       /** For circles: which field the user edited (even re-pack). */
@@ -210,6 +215,7 @@ function rebuildSectionsForParent(
   gapXMm: number,
   gapYMm: number,
   centerInset: boolean,
+  centerSize: boolean,
 ): { layers: Layer[]; insetXMm: number; insetYMm: number } {
   const layer = layers.find((l) => l.objects.some((o) => o.id === parentId));
   if (!layer) return { layers, insetXMm, insetYMm };
@@ -228,7 +234,7 @@ function rebuildSectionsForParent(
     sectionMm,
     layersForFill,
     preset,
-    { insetXMm, insetYMm, gapXMm, gapYMm, centerInset },
+    { insetXMm, insetYMm, gapXMm, gapYMm, centerInset, centerSize },
     sectionMm.shape,
     false,
     'gap',
@@ -280,24 +286,60 @@ function reducer(state: StoreState, action: Action): StoreState {
         action.centerInset !== undefined
           ? action.centerInset
           : present.sectionCenterInset;
+      const centerSize =
+        action.centerSize !== undefined
+          ? action.centerSize
+          : present.sectionCenterSize;
       const turningCenterOn = centerInset && !present.sectionCenterInset;
       const insetFloorXMm = centerInset
         ? turningCenterOn
-          ? insetXMm
+          ? present.sectionCenterSize
+            ? present.sectionSizeFloorXMm
+            : insetXMm
           : present.sectionInsetFloorXMm
         : insetXMm;
       const insetFloorYMm = centerInset
         ? turningCenterOn
-          ? insetYMm
+          ? present.sectionCenterSize
+            ? present.sectionSizeFloorYMm
+            : insetYMm
           : present.sectionInsetFloorYMm
         : insetYMm;
+      const turningSizeOn = centerSize && !present.sectionCenterSize;
+      const sizeFloorXMm = centerSize
+        ? turningSizeOn
+          ? present.sectionCenterInset
+            ? present.sectionInsetFloorXMm
+            : insetXMm
+          : present.sectionSizeFloorXMm
+        : insetXMm;
+      const sizeFloorYMm = centerSize
+        ? turningSizeOn
+          ? present.sectionCenterInset
+            ? present.sectionInsetFloorYMm
+            : insetYMm
+          : present.sectionSizeFloorYMm
+        : insetYMm;
+      const fillInsetXMm = centerSize
+        ? sizeFloorXMm
+        : centerInset
+          ? insetFloorXMm
+          : insetXMm;
+      const fillInsetYMm = centerSize
+        ? sizeFloorYMm
+        : centerInset
+          ? insetFloorYMm
+          : insetYMm;
       let nextPresent: AppState = {
         ...present,
         sectionInsetXMm: insetXMm,
         sectionInsetYMm: insetYMm,
         sectionInsetFloorXMm: insetFloorXMm,
         sectionInsetFloorYMm: insetFloorYMm,
+        sectionSizeFloorXMm: sizeFloorXMm,
+        sectionSizeFloorYMm: sizeFloorYMm,
         sectionCenterInset: centerInset,
+        sectionCenterSize: centerSize,
         sectionGapXMm: gapXMm,
         sectionGapYMm: gapYMm,
       };
@@ -327,11 +369,12 @@ function reducer(state: StoreState, action: Action): StoreState {
             layersForFill,
             preset,
             {
-              insetXMm: centerInset ? insetFloorXMm : insetXMm,
-              insetYMm: centerInset ? insetFloorYMm : insetYMm,
+              insetXMm: fillInsetXMm,
+              insetYMm: fillInsetYMm,
               gapXMm,
               gapYMm,
               centerInset,
+              centerSize,
             },
             sectionMm.shape,
             false,
@@ -340,13 +383,24 @@ function reducer(state: StoreState, action: Action): StoreState {
           if (!filled.objects.length) return state;
           nextPresent = {
             ...nextPresent,
-            sectionInsetXMm: filled.insetXMm,
-            sectionInsetYMm: filled.insetYMm,
+            sectionInsetXMm:
+              centerInset || sectionMm.shape === 'circle'
+                ? filled.insetXMm
+                : insetXMm,
+            sectionInsetYMm:
+              centerInset || sectionMm.shape === 'circle'
+                ? filled.insetYMm
+                : insetYMm,
             sectionInsetFloorXMm: insetFloorXMm,
             sectionInsetFloorYMm: insetFloorYMm,
+            sectionSizeFloorXMm: sizeFloorXMm,
+            sectionSizeFloorYMm: sizeFloorYMm,
             sectionCenterInset: centerInset,
-            sectionGapXMm: filled.gapXMm,
-            sectionGapYMm: filled.gapYMm,
+            sectionCenterSize: centerSize,
+            sectionGapXMm:
+              centerSize && sectionMm.shape !== 'circle' ? gapXMm : filled.gapXMm,
+            sectionGapYMm:
+              centerSize && sectionMm.shape !== 'circle' ? gapYMm : filled.gapYMm,
             layers: nextPresent.layers.map((l) =>
               l.id === active.id
                 ? { ...l, objects: [...withoutOld, ...filled.objects] }
@@ -486,15 +540,20 @@ function reducer(state: StoreState, action: Action): StoreState {
         layersForFill,
         preset,
         {
-          insetXMm: present.sectionCenterInset
-            ? present.sectionInsetFloorXMm
-            : present.sectionInsetXMm,
-          insetYMm: present.sectionCenterInset
-            ? present.sectionInsetFloorYMm
-            : present.sectionInsetYMm,
+          insetXMm: present.sectionCenterSize
+            ? present.sectionSizeFloorXMm
+            : present.sectionCenterInset
+              ? present.sectionInsetFloorXMm
+              : present.sectionInsetXMm,
+          insetYMm: present.sectionCenterSize
+            ? present.sectionSizeFloorYMm
+            : present.sectionCenterInset
+              ? present.sectionInsetFloorYMm
+              : present.sectionInsetYMm,
           gapXMm: present.sectionGapXMm,
           gapYMm: present.sectionGapYMm,
           centerInset: present.sectionCenterInset,
+          centerSize: present.sectionCenterSize,
         },
         sectionShape,
       );
@@ -682,15 +741,20 @@ function reducer(state: StoreState, action: Action): StoreState {
         const rebuilt = rebuildSectionsForParent(
           fitted,
           action.id,
-          present.sectionCenterInset
-            ? present.sectionInsetFloorXMm
-            : present.sectionInsetXMm,
-          present.sectionCenterInset
-            ? present.sectionInsetFloorYMm
-            : present.sectionInsetYMm,
+          present.sectionCenterSize
+            ? present.sectionSizeFloorXMm
+            : present.sectionCenterInset
+              ? present.sectionInsetFloorXMm
+              : present.sectionInsetXMm,
+          present.sectionCenterSize
+            ? present.sectionSizeFloorYMm
+            : present.sectionCenterInset
+              ? present.sectionInsetFloorYMm
+              : present.sectionInsetYMm,
           present.sectionGapXMm,
           present.sectionGapYMm,
           present.sectionCenterInset,
+          present.sectionCenterSize,
         );
         return withHistory(
           state,
@@ -728,15 +792,20 @@ function reducer(state: StoreState, action: Action): StoreState {
       const rebuilt = rebuildSectionsForParent(
         layers,
         action.id,
-        present.sectionCenterInset
-          ? present.sectionInsetFloorXMm
-          : present.sectionInsetXMm,
-        present.sectionCenterInset
-          ? present.sectionInsetFloorYMm
-          : present.sectionInsetYMm,
+        present.sectionCenterSize
+          ? present.sectionSizeFloorXMm
+          : present.sectionCenterInset
+            ? present.sectionInsetFloorXMm
+            : present.sectionInsetXMm,
+        present.sectionCenterSize
+          ? present.sectionSizeFloorYMm
+          : present.sectionCenterInset
+            ? present.sectionInsetFloorYMm
+            : present.sectionInsetYMm,
         present.sectionGapXMm,
         present.sectionGapYMm,
         present.sectionCenterInset,
+        present.sectionCenterSize,
       );
       return withHistory(
         state,
