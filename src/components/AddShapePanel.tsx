@@ -43,6 +43,12 @@ const SECTION_PRESETS: SectionPresetDef[] = [
   { w: 1180, h: 1180, label: 'Ø1180', shape: 'circle' },
 ];
 
+const TYPICAL_SECTION_KEYS = new Set(
+  SECTION_PRESETS.map((preset) =>
+    sectionPresetKey(preset.w, preset.h, preset.shape),
+  ),
+);
+
 type ShapeKind = DrawShapeKind | 'line' | 'arrow';
 
 const SHAPES: { id: ShapeKind; label: string; icon: ReactNode }[] = [
@@ -85,6 +91,9 @@ export function AddShapePanel() {
   const [lineLengthMm, setLineLengthMm] = useState<number | ''>('');
   const [sectionWMm, setSectionWMm] = useState<number | ''>('');
   const [sectionHMm, setSectionHMm] = useState<number | ''>('');
+  const [customSectionKind, setCustomSectionKind] = useState<
+    'rect' | 'circle' | null
+  >(null);
 
   const kind: ShapeKind = (() => {
     if (
@@ -382,8 +391,6 @@ export function AddShapePanel() {
       );
       return;
     }
-    setSectionWMm(preset.w);
-    setSectionHMm(preset.h);
     if (sectionTarget.kind === 'line-loop') {
       dispatch({
         type: 'TOGGLE_SHAPE_SECTIONS',
@@ -438,7 +445,7 @@ export function AddShapePanel() {
   };
 
   const toggleSectionSizeCenter = () => {
-    if (!customRectActive) return;
+    if (!rectSectionsActive) return;
     if (sectionCenterSize) {
       updateSectionLayout({
         insetXMm: sectionSizeFloorXMm,
@@ -461,48 +468,52 @@ export function AddShapePanel() {
   const activeSectionParsed = activeSectionPreset
     ? parseSectionPreset(activeSectionPreset)
     : null;
-  const circleSectionsActive = activeSectionParsed?.shape === 'circle';
-  const customRectActive = activeSectionParsed?.shape === 'rect';
-  const customCircleActive = activeSectionParsed?.shape === 'circle';
+  const typicalSectionActive =
+    !!activeSectionPreset && TYPICAL_SECTION_KEYS.has(activeSectionPreset);
+  const rectSectionsActive = activeSectionParsed?.shape === 'rect';
+  const customSectionsOn = !!activeSectionParsed && !typicalSectionActive;
+  const selectedCustomKind =
+    customSectionKind ??
+    (customSectionsOn ? activeSectionParsed?.shape ?? null : null);
+  const circleSizeFields = selectedCustomKind === 'circle';
+  const customButtonsLocked = !sectionTarget || typicalSectionActive;
 
   useEffect(() => {
+    if (typicalSectionActive) {
+      setCustomSectionKind(null);
+      return;
+    }
     if (!activeSectionPreset) return;
     const parsed = parseSectionPreset(activeSectionPreset);
     if (!parsed) return;
+    setCustomSectionKind(parsed.shape);
     setSectionWMm(roundMm(parsed.w));
     setSectionHMm(roundMm(parsed.h));
-  }, [activeSectionPreset]);
+  }, [activeSectionPreset, typicalSectionActive]);
 
-  const applyCustomSections = (shape: 'rect' | 'circle') => {
-    // Same shape already filled → turn sections off (use active size so the key matches).
-    if (activeSectionParsed?.shape === shape && sectionParentIdForActive) {
-      toggleSections({
-        w: activeSectionParsed.w,
-        h: activeSectionParsed.h,
-        label:
-          shape === 'circle'
-            ? `Ø${activeSectionParsed.w}`
-            : `${activeSectionParsed.w}×${activeSectionParsed.h}`,
-        shape,
-      });
+  const fillCustomSections = (
+    shape: 'rect' | 'circle',
+    wMm: number | '',
+    hMm: number | '',
+  ) => {
+    if (!sectionTarget || typicalSectionActive) return;
+    if (wMm === '' || wMm <= 0) return;
+    const w = roundMm(wMm);
+    const h = shape === 'circle' ? w : hMm === '' || hMm <= 0 ? 0 : roundMm(hMm);
+    if (shape === 'rect' && h <= 0) return;
+
+    const presetKey = sectionPresetKey(w, h, shape);
+    if (
+      sectionParentIdForActive &&
+      shapeHasSectionPreset(
+        activeLayer.objects,
+        sectionParentIdForActive,
+        presetKey,
+      )
+    ) {
       return;
     }
 
-    if (sectionWMm === '' || sectionWMm <= 0) {
-      alert(shape === 'circle' ? 'Укажите диаметр секции' : 'Укажите ширину секции');
-      return;
-    }
-    const w = roundMm(sectionWMm);
-    const h =
-      shape === 'circle'
-        ? w
-        : sectionHMm === '' || sectionHMm <= 0
-          ? 0
-          : roundMm(sectionHMm);
-    if (shape === 'rect' && h <= 0) {
-      alert('Укажите высоту секции');
-      return;
-    }
     setSectionWMm(w);
     setSectionHMm(h);
     toggleSections({
@@ -511,6 +522,26 @@ export function AddShapePanel() {
       label: shape === 'circle' ? `Ø${w}` : `${w}×${h}`,
       shape,
     });
+  };
+
+  const selectCustomSectionKind = (shape: 'rect' | 'circle') => {
+    if (customButtonsLocked) return;
+    if (selectedCustomKind === shape) {
+      if (customSectionsOn && activeSectionParsed) {
+        toggleSections({
+          w: activeSectionParsed.w,
+          h: activeSectionParsed.h,
+          label:
+            shape === 'circle'
+              ? `Ø${activeSectionParsed.w}`
+              : `${activeSectionParsed.w}×${activeSectionParsed.h}`,
+          shape,
+        });
+      }
+      setCustomSectionKind(null);
+      return;
+    }
+    setCustomSectionKind(shape);
   };
 
   const drawingActive =
@@ -661,7 +692,10 @@ export function AddShapePanel() {
                 type="button"
                 className={`secondary-btn section-fill-btn ${active ? 'active' : ''}`}
                 disabled={!sectionTarget}
-                onClick={() => toggleSections(preset)}
+                onClick={() => {
+                  setCustomSectionKind(null);
+                  toggleSections(preset);
+                }}
                 title={
                   active
                     ? `Выключить секции ${preset.label}`
@@ -689,7 +723,10 @@ export function AddShapePanel() {
                 type="button"
                 className={`secondary-btn section-fill-btn ${active ? 'active' : ''}`}
                 disabled={!sectionTarget}
-                onClick={() => toggleSections(preset)}
+                onClick={() => {
+                  setCustomSectionKind(null);
+                  toggleSections(preset);
+                }}
                 title={
                   active
                     ? `Выключить круги ${preset.label}`
@@ -702,65 +739,19 @@ export function AddShapePanel() {
           })}
         </div>
 
-        <div className="field-row" style={{ marginTop: 10 }}>
-          <div className="field">
-            <label>{circleSectionsActive ? 'Диаметр' : 'Ширина'}</label>
-            <input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={sectionWMm}
-              placeholder="мм"
-              disabled={!sectionTarget}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === '') {
-                  setSectionWMm('');
-                  return;
-                }
-                const n = Math.max(0.1, Number(v) || 0.1);
-                setSectionWMm(n);
-                if (circleSectionsActive) setSectionHMm(n);
-              }}
-            />
-          </div>
-          <div className="field">
-            <label>Высота</label>
-            <input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={sectionHMm}
-              placeholder="мм"
-              disabled={!sectionTarget || circleSectionsActive}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === '') {
-                  setSectionHMm('');
-                  return;
-                }
-                setSectionHMm(Math.max(0.1, Number(v) || 0.1));
-              }}
-            />
-          </div>
-        </div>
-        <div className="section-fill-row section-fill-row-center">
+        <div
+          className="section-fill-row section-fill-row-center"
+          style={{ marginTop: 10 }}
+        >
           <button
             type="button"
-            className={`secondary-btn section-fill-btn ${customRectActive ? 'active' : ''}`}
-            disabled={
-              !sectionTarget ||
-              (!customRectActive &&
-                (sectionWMm === '' ||
-                  sectionWMm <= 0 ||
-                  sectionHMm === '' ||
-                  sectionHMm <= 0))
-            }
-            onClick={() => applyCustomSections('rect')}
+            className={`secondary-btn section-fill-btn ${selectedCustomKind === 'rect' ? 'active' : ''}`}
+            disabled={customButtonsLocked}
+            onClick={() => selectCustomSectionKind('rect')}
             title={
-              customRectActive
+              selectedCustomKind === 'rect'
                 ? 'Выключить прямоугольные секции'
-                : 'Заполнить прямоугольными секциями'
+                : 'Выбрать прямоугольные секции'
             }
           >
             Прямоугольники
@@ -768,7 +759,7 @@ export function AddShapePanel() {
           <button
             type="button"
             className={`secondary-btn section-center-btn ${sectionCenterSize ? 'active' : ''}`}
-            disabled={!customRectActive}
+            disabled={!rectSectionsActive}
             onClick={toggleSectionSizeCenter}
             title={
               sectionCenterSize
@@ -786,20 +777,74 @@ export function AddShapePanel() {
           </button>
           <button
             type="button"
-            className={`secondary-btn section-fill-btn ${customCircleActive ? 'active' : ''}`}
-            disabled={
-              !sectionTarget ||
-              (!customCircleActive && (sectionWMm === '' || sectionWMm <= 0))
-            }
-            onClick={() => applyCustomSections('circle')}
+            className={`secondary-btn section-fill-btn ${selectedCustomKind === 'circle' ? 'active' : ''}`}
+            disabled={customButtonsLocked}
+            onClick={() => selectCustomSectionKind('circle')}
             title={
-              customCircleActive
+              selectedCustomKind === 'circle'
                 ? 'Выключить круглые секции'
-                : 'Заполнить кругами по диаметру (ширина)'
+                : 'Выбрать круглые секции'
             }
           >
             Круги Ø
           </button>
+        </div>
+        <div className="field-row" style={{ marginTop: 10 }}>
+          <div className="field">
+            <label>{circleSizeFields ? 'Диаметр' : 'Ширина'}</label>
+            <input
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={sectionWMm}
+              placeholder="мм"
+              disabled={!sectionTarget || !selectedCustomKind || typicalSectionActive}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '') {
+                  setSectionWMm('');
+                  return;
+                }
+                const n = Math.max(0.1, Number(v) || 0.1);
+                setSectionWMm(n);
+                if (selectedCustomKind === 'circle') {
+                  setSectionHMm(n);
+                  fillCustomSections('circle', n, n);
+                  return;
+                }
+                if (selectedCustomKind === 'rect') {
+                  fillCustomSections('rect', n, sectionHMm);
+                }
+              }}
+            />
+          </div>
+          <div className="field">
+            <label>Высота</label>
+            <input
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={sectionHMm}
+              placeholder="мм"
+              disabled={
+                !sectionTarget ||
+                selectedCustomKind !== 'rect' ||
+                typicalSectionActive
+              }
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '') {
+                  setSectionHMm('');
+                  return;
+                }
+                const n = Math.max(0.1, Number(v) || 0.1);
+                setSectionHMm(n);
+                if (selectedCustomKind === 'rect') {
+                  fillCustomSections('rect', sectionWMm, n);
+                }
+              }}
+            />
+          </div>
         </div>
 
         <div className="section-inset-fields">
