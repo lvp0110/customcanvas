@@ -580,6 +580,10 @@ button {
   min-width: 0;
 }
 
+.section-fill-title {
+  cursor: pointer;
+}
+
 .section-fill-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

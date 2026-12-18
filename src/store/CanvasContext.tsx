@@ -194,6 +194,43 @@ function updateActiveLayer(
   };
 }
 
+/** After parent resize/fit, rebuild its sections so editing stays consistent. */
+function rebuildSectionsForParent(
+  layers: Layer[],
+  parentId: string,
+  insetMm: number,
+  gapXMm: number,
+  gapYMm: number,
+): Layer[] {
+  const layer = layers.find((l) => l.objects.some((o) => o.id === parentId));
+  if (!layer) return layers;
+  const parent = layer.objects.find((o) => o.id === parentId);
+  const preset = findActiveSectionPreset(layer.objects, parentId);
+  const sectionMm = preset ? parseSectionPreset(preset) : null;
+  if (!parent || !canFillWithSections(parent) || !preset || !sectionMm) {
+    return layers;
+  }
+  const withoutOld = layer.objects.filter((o) => !isSectionOfParent(o, parentId));
+  const layersForFill = layers.map((l) =>
+    l.id === layer.id ? { ...l, objects: withoutOld } : l,
+  );
+  const filled = fillShapeWithSections(
+    parent,
+    sectionMm,
+    layersForFill,
+    preset,
+    { insetMm, gapXMm, gapYMm },
+    sectionMm.shape,
+    false,
+    'gap',
+  );
+  return layers.map((l) =>
+    l.id === layer.id
+      ? { ...l, objects: [...withoutOld, ...filled.objects] }
+      : l,
+  );
+}
+
 function reducer(state: StoreState, action: Action): StoreState {
   const { present } = state;
 
@@ -575,13 +612,20 @@ function reducer(state: StoreState, action: Action): StoreState {
             ),
           })),
         };
-        const layers = findLockedScaleImage(present.layers)
+        const fitted = findLockedScaleImage(present.layers)
           ? withUpdate.layers
           : scaleContentToFixedCanvas(
               withUpdate.layers,
               present.settings.width,
               present.settings.height,
             );
+        const layers = rebuildSectionsForParent(
+          fitted,
+          action.id,
+          present.sectionInsetMm,
+          present.sectionGapXMm,
+          present.sectionGapYMm,
+        );
         return withHistory(state, { ...withUpdate, layers }, true);
       }
 
@@ -606,6 +650,13 @@ function reducer(state: StoreState, action: Action): StoreState {
       ) {
         layers = markScaleRef(layers, action.id);
       }
+      layers = rebuildSectionsForParent(
+        layers,
+        action.id,
+        present.sectionInsetMm,
+        present.sectionGapXMm,
+        present.sectionGapYMm,
+      );
       return withHistory(state, { ...withUpdate, layers }, true);
     }
     case 'RESIZE_LINE_WITH_IMAGES': {

@@ -202,7 +202,9 @@ function pointInsideShape(shape: CanvasObject, point: Point): boolean {
 }
 
 export function canFillWithSections(obj: CanvasObject | null): boolean {
-  return !!obj && (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'polygon');
+  if (!obj) return false;
+  if ((obj.type === 'rect' || obj.type === 'ellipse') && obj.section) return false;
+  return obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'polygon';
 }
 
 const LINE_JOIN_EPS = 3;

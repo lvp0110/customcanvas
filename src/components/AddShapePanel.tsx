@@ -306,11 +306,57 @@ export function AddShapePanel() {
     ) {
       return { kind: 'line-loop', seedId: selected.id };
     }
+    // After clicking the canvas the selection may clear — keep the last filled figure
+    // so the sections block stays usable until the figure is selected again.
+    if (!selected) {
+      const filled = [...activeLayer.objects]
+        .reverse()
+        .find(
+          (o) =>
+            canFillWithSections(o) &&
+            !!findActiveSectionPreset(activeLayer.objects, o.id),
+        );
+      if (filled) return { kind: 'shape', id: filled.id };
+    }
     return null;
   }, [selected, activeLayer.objects]);
 
   const sectionParentIdForActive =
     sectionTarget?.kind === 'shape' ? sectionTarget.id : null;
+
+  const selectFigureFromSectionsTitle = () => {
+    const selectFigure = (id: string) => {
+      const obj = activeLayer.objects.find((o) => o.id === id);
+      if (!obj || !canFillWithSections(obj)) return;
+      dispatch({ type: 'SET_SELECTED', ids: [id] });
+      dispatch({ type: 'SET_TOOL', tool: 'select' });
+    };
+
+    // Selected section → always promote to its parent figure.
+    if (
+      selected &&
+      (selected.type === 'rect' || selected.type === 'ellipse') &&
+      selected.section &&
+      selected.parentId
+    ) {
+      selectFigure(selected.parentId);
+      return;
+    }
+
+    if (sectionParentIdForActive) {
+      selectFigure(sectionParentIdForActive);
+      return;
+    }
+
+    const withSections = [...activeLayer.objects]
+      .reverse()
+      .find(
+        (o) =>
+          canFillWithSections(o) &&
+          !!findActiveSectionPreset(activeLayer.objects, o.id),
+      );
+    if (withSections) selectFigure(withSections.id);
+  };
 
   const toggleSections = (preset: SectionPresetDef) => {
     if (activeLayer.locked) {
@@ -547,8 +593,13 @@ export function AddShapePanel() {
         )}
       </div>
 
-      <div className="section-fill-block">
-        <h2 className="panel-title">Секции внутри фигуры</h2>
+      <div
+        className="section-fill-block"
+        onClick={selectFigureFromSectionsTitle}
+      >
+        <h2 className="panel-title section-fill-title" title="Выделить фигуру на холсте">
+          Секции внутри фигуры
+        </h2>
         {sectionTarget?.kind === 'line-loop' && (
           <p className="panel-hint">Замкнутый контур из линий — можно заполнить</p>
         )}
