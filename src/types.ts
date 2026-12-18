@@ -172,9 +172,6 @@ export interface AppState {
   selectedIds: string[];
   tool: Tool;
   stroke: StrokeStyle;
-  fill: FillStyle;
-  fontSize: number;
-  fontFamily: string;
   /** Sides for polygon draw tool. */
   polygonSides: number;
   /** Left and right inset when placing sections, mm. */
@@ -199,5 +196,4 @@ export interface AppState {
   sectionGapYMm: number;
   settings: CanvasSettings;
   view: ViewState;
-  recentColors: string[];
 }

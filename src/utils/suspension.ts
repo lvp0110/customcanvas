@@ -1,5 +1,5 @@
 import type { CanvasObject, Layer, Point } from '../types';
-import { countSectionsBySize, getObjectBounds } from './draw';
+import { getObjectBounds } from './draw';
 import { findDrawingMmPerPx, pxSizeToMmCalibrated } from './layout';
 import { canFillWithSections, isSectionOfParent, parseSectionPreset } from './shapes';
 import { areaMmToM2, PX_PER_MM } from './units';
@@ -16,12 +16,10 @@ export type SuspensionSectionLine = {
 
 export type SuspensionCalc = {
   figureCount: number;
-  figureAreaM2: number;
-  perimeterM: number;
   sections: SuspensionSectionLine[];
   sectionCount: number;
   sectionAreaM2: number;
-  /** Whole material panels from panel area, rounded up. */
+  /** Whole material panels from panel area, plus 5% waste, rounded up. */
   panelCount: number;
   /** T-24 applies only when the material is laid without gaps and insets. */
   t24: boolean;
@@ -40,15 +38,18 @@ export type MaterialLayout = {
   sectionInsetYMm: number;
 };
 
-/** T-24 output size is the laid module minus 6 mm on each side. */
-export const T24_MATERIAL_DEDUCT_MM = 6;
+/** Extra material for the panel order quantity. */
+const PANEL_WASTE_FACTOR = 1.05;
 
-export function t24MaterialSizeMm(sizeMm: number): number {
+/** T-24 output size is the laid module minus 6 mm on each side. */
+const T24_MATERIAL_DEDUCT_MM = 6;
+
+function t24MaterialSizeMm(sizeMm: number): number {
   return Math.max(0, sizeMm - T24_MATERIAL_DEDUCT_MM);
 }
 
 /** Подсистема Т-24: материал без зазоров и без отступов. */
-export function isT24MaterialLayout(layout: MaterialLayout): boolean {
+function isT24MaterialLayout(layout: MaterialLayout): boolean {
   return (
     layout.sectionGapXMm <= 0 &&
     layout.sectionGapYMm <= 0 &&
@@ -70,9 +71,9 @@ const PANEL_600 = 600;
 const SIZE_EPS_MM = 1.5;
 
 /** First hanger offset from the start of the main runner, mm. */
-export const HANGER_START_MM = 300;
+const HANGER_START_MM = 300;
 /** Hanger step along the main runner after the first offset, mm. */
-export const HANGER_STEP_MM = 900;
+const HANGER_STEP_MM = 900;
 
 function mmPerPx(layers: Layer[]): number {
   const calibrated = findDrawingMmPerPx(layers);
@@ -122,10 +123,16 @@ function ellipsePerimeterMm(widthMm: number, heightMm: number): number {
   return Math.PI * (a + b) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)));
 }
 
-export function collectFigurePlanMetrics(layers: Layer[]): {
+type FigurePlanTotals = {
+  figureCount: number;
   areaM2: number;
-  perimeterM: number;
-} | null {
+  perimeterMm: number;
+};
+
+let figureCache: { layers: Layer[]; totals: FigurePlanTotals } | null = null;
+
+function sumFigurePlan(layers: Layer[]): FigurePlanTotals {
+  if (figureCache?.layers === layers) return figureCache.totals;
   let figureCount = 0;
   let areaM2 = 0;
   let perimeterMm = 0;
@@ -139,8 +146,18 @@ export function collectFigurePlanMetrics(layers: Layer[]): {
       perimeterMm += metrics.perimeterMm;
     }
   }
-  if (!figureCount) return null;
-  return { areaM2, perimeterM: perimeterMm / 1000 };
+  const totals = { figureCount, areaM2, perimeterMm };
+  figureCache = { layers, totals };
+  return totals;
+}
+
+export function collectFigurePlanMetrics(layers: Layer[]): {
+  areaM2: number;
+  perimeterM: number;
+} | null {
+  const totals = sumFigurePlan(layers);
+  if (!totals.figureCount) return null;
+  return { areaM2: totals.areaM2, perimeterM: totals.perimeterMm / 1000 };
 }
 
 function figureMetrics(
@@ -611,15 +628,23 @@ function runnerSegToCanvas(
   return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
 }
 
-function forEachT24Grid(
-  layers: Layer[],
-  layout: MaterialLayout,
-  visit: (
-    measured: ReturnType<typeof measureSectionGridMm>,
-    frame: ReturnType<typeof parentFrame>,
-  ) => void,
-) {
-  if (!isT24MaterialLayout(layout)) return;
+type MeasuredGrid = {
+  measured: ReturnType<typeof measureSectionGridMm>;
+  frame: ReturnType<typeof parentFrame>;
+};
+
+let gridCache: { layers: Layer[]; key: string; grids: MeasuredGrid[] } | null = null;
+
+function layoutKey(layout: MaterialLayout): string {
+  return `${layout.sectionGapXMm}|${layout.sectionGapYMm}|${layout.sectionInsetXMm}|${layout.sectionInsetYMm}`;
+}
+
+function measureT24Grids(layers: Layer[], layout: MaterialLayout): MeasuredGrid[] {
+  if (!isT24MaterialLayout(layout)) return [];
+  const key = layoutKey(layout);
+  if (gridCache?.layers === layers && gridCache.key === key) return gridCache.grids;
+
+  const grids: MeasuredGrid[] = [];
   for (const layer of layers) {
     if (layer.visible === false) continue;
     for (const obj of layer.objects) {
@@ -628,45 +653,40 @@ function forEachT24Grid(
       const sections = collectRectSections(layers, obj.id);
       const rects = sections.map((s) => sectionRectMm(s, frame));
       if (!rects.length) continue;
-      visit(measureSectionGridMm(obj, rects, layers, mainRunnerAxis(sections)), frame);
+      grids.push({
+        measured: measureSectionGridMm(obj, rects, layers, mainRunnerAxis(sections)),
+        frame,
+      });
     }
   }
+  gridCache = { layers, key, grids };
+  return grids;
 }
 
-/** Hanger positions on main runners: 300 mm from the start, then every 900 mm. */
-export function collectHangerPoints(
+/** Runners and hanger marks for the T-24 layout, measured once per canvas pass. */
+export function collectT24Overlay(
   layers: Layer[],
   layout: MaterialLayout,
-): Point[] {
-  const points: Point[] = [];
-  forEachT24Grid(layers, layout, (measured, frame) => {
+): { main: RunnerLine[]; cross: RunnerLine[]; hangers: Point[] } {
+  const main: RunnerLine[] = [];
+  const cross: RunnerLine[] = [];
+  const hangers: Point[] = [];
+  for (const { measured, frame } of measureT24Grids(layers, layout)) {
+    for (const seg of measured.mainSegs) main.push(runnerSegToCanvas(seg, frame));
+    for (const seg of measured.crossSegs) cross.push(runnerSegToCanvas(seg, frame));
     for (const run of measured.mainRuns) {
       const length = run.endMm - run.startMm;
       for (const offset of hangerOffsetsMm(length)) {
         const along = run.startMm + offset;
-        points.push(
+        hangers.push(
           run.axis === 'v'
             ? mmPointToCanvas(run.posMm, along, frame)
             : mmPointToCanvas(along, run.posMm, frame),
         );
       }
     }
-  });
-  return points;
-}
-
-/** Internal main and cross runners drawn for the T-24 layout. */
-export function collectRunnerLines(
-  layers: Layer[],
-  layout: MaterialLayout,
-): { main: RunnerLine[]; cross: RunnerLine[] } {
-  const main: RunnerLine[] = [];
-  const cross: RunnerLine[] = [];
-  forEachT24Grid(layers, layout, (measured, frame) => {
-    for (const seg of measured.mainSegs) main.push(runnerSegToCanvas(seg, frame));
-    for (const seg of measured.crossSegs) cross.push(runnerSegToCanvas(seg, frame));
-  });
-  return { main, cross };
+  }
+  return { main, cross, hangers };
 }
 
 function collectRectSections(
@@ -684,13 +704,21 @@ function collectRectSections(
 }
 
 function panelAreaMm2(w: number, h: number, circle: boolean): number {
-  if (w <= 0 || h <= 0) return 0;
-  return circle ? Math.PI * (w / 2) ** 2 : w * h;
+  return areaMmToM2(w, h, circle) * 1_000_000;
 }
 
-/** Whole panels from laid panel area. A fractional remainder counts as the next panel. */
-function countWholePanelsFromArea(layers: Layer[], t24: boolean): number {
-  const groups = new Map<string, { areaMm2: number; panelMm2: number }>();
+/** Section totals and whole panels from the laid material, in one pass. */
+function collectMaterial(layers: Layer[]): {
+  sections: SuspensionSectionLine[];
+  sectionCount: number;
+  sectionAreaM2: number;
+  panelCount: number;
+} {
+  const bySize = new Map<
+    string,
+    { w: number; h: number; count: number; circle: boolean }
+  >();
+  const byPanel = new Map<string, { areaMm2: number; panelMm2: number }>();
 
   for (const layer of layers) {
     if (layer.visible === false) continue;
@@ -706,23 +734,26 @@ function countWholePanelsFromArea(layers: Layer[], t24: boolean): number {
       }
 
       const circle = obj.type === 'ellipse';
+      const laidW = obj.sizeMm.w;
+      const laidH = obj.sizeMm.h;
+      const sizeKey = circle ? `d${laidW}` : `${laidW}×${laidH}`;
+      const sized = bySize.get(sizeKey);
+      if (sized) sized.count += 1;
+      else bySize.set(sizeKey, { w: laidW, h: laidH, count: 1, circle });
+
       const parsed = obj.sectionPreset ? parseSectionPreset(obj.sectionPreset) : null;
-      const rawW = parsed?.w ?? obj.sizeMm.w;
-      const rawH = circle ? rawW : (parsed?.h ?? obj.sizeMm.h);
-      const pieceW = t24 ? t24MaterialSizeMm(obj.sizeMm.w) : obj.sizeMm.w;
-      const pieceH = circle
-        ? pieceW
-        : t24
-          ? t24MaterialSizeMm(obj.sizeMm.h)
-          : obj.sizeMm.h;
-      const nomW = t24 ? t24MaterialSizeMm(rawW) : rawW;
-      const nomH = circle ? nomW : t24 ? t24MaterialSizeMm(rawH) : rawH;
-      const key = obj.sectionPreset ?? (circle ? `d${rawW}` : `${rawW}x${rawH}`);
-      const prev = groups.get(key);
+      const rawW = parsed?.w ?? laidW;
+      const rawH = circle ? rawW : (parsed?.h ?? laidH);
+      const pieceW = t24MaterialSizeMm(laidW);
+      const pieceH = circle ? pieceW : t24MaterialSizeMm(laidH);
+      const nomW = t24MaterialSizeMm(rawW);
+      const nomH = circle ? nomW : t24MaterialSizeMm(rawH);
+      const panelKey = obj.sectionPreset ?? (circle ? `d${rawW}` : `${rawW}x${rawH}`);
+      const panel = byPanel.get(panelKey);
       const areaMm2 = panelAreaMm2(pieceW, pieceH, circle);
-      if (prev) prev.areaMm2 += areaMm2;
+      if (panel) panel.areaMm2 += areaMm2;
       else {
-        groups.set(key, {
+        byPanel.set(panelKey, {
           areaMm2,
           panelMm2: panelAreaMm2(nomW, nomH, circle),
         });
@@ -730,12 +761,32 @@ function countWholePanelsFromArea(layers: Layer[], t24: boolean): number {
     }
   }
 
-  let count = 0;
-  for (const group of groups.values()) {
+  const sections = [...bySize.values()]
+    .sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h)
+    .map((c) => {
+      const w = t24MaterialSizeMm(c.w);
+      const h = c.circle ? w : t24MaterialSizeMm(c.h);
+      return {
+        label: c.circle ? `Ø${w}` : `${w}×${h}`,
+        count: c.count,
+        areaM2: c.count * areaMmToM2(w, h, c.circle),
+        circle: c.circle,
+      };
+    });
+
+  let panelCount = 0;
+  for (const group of byPanel.values()) {
     if (group.panelMm2 <= 0 || group.areaMm2 <= 0) continue;
-    count += Math.ceil(group.areaMm2 / group.panelMm2 - 1e-9);
+    const whole = Math.ceil(group.areaMm2 / group.panelMm2 - 1e-9);
+    panelCount += Math.ceil(whole * PANEL_WASTE_FACTOR - 1e-9);
   }
-  return count;
+
+  return {
+    sections,
+    sectionCount: sections.reduce((n, s) => n + s.count, 0),
+    sectionAreaM2: sections.reduce((n, s) => n + s.areaM2, 0),
+    panelCount,
+  };
 }
 
 export function calcSuspensionSystem(
@@ -743,70 +794,18 @@ export function calcSuspensionSystem(
   layout: MaterialLayout,
 ): SuspensionCalc {
   const t24 = isT24MaterialLayout(layout);
-  let figureCount = 0;
-  let figureAreaM2 = 0;
-  let perimeterMm = 0;
-  let mainMm = 0;
-  let crossMm = 0;
-  let hangerCount = 0;
-
-  for (const layer of layers) {
-    if (layer.visible === false) continue;
-    for (const obj of layer.objects) {
-      const metrics = figureMetrics(obj, layers);
-      if (!metrics) continue;
-      figureCount += 1;
-      figureAreaM2 += metrics.areaM2;
-      perimeterMm += metrics.perimeterMm;
-
-      if (!t24) continue;
-      const frame = parentFrame(obj, layers);
-      const sectionsForParent = collectRectSections(layers, obj.id);
-      const rects = sectionsForParent.map((s) => sectionRectMm(s, frame));
-      if (!rects.length) continue;
-      const measured = measureSectionGridMm(
-        obj,
-        rects,
-        layers,
-        mainRunnerAxis(sectionsForParent),
-      );
-      mainMm += measured.mainMm;
-      crossMm += measured.crossMm;
-      for (const run of measured.mainRuns) {
-        hangerCount += hangerOffsetsMm(run.endMm - run.startMm).length;
-      }
-    }
-  }
-
-  const counts = countSectionsBySize(layers);
-  const sections: SuspensionSectionLine[] = counts.map((c) => {
-    const w = t24MaterialSizeMm(c.w);
-    const h = c.circle ? w : t24MaterialSizeMm(c.h);
-    return {
-      label: c.circle ? `Ø${w}` : `${w}×${h}`,
-      count: c.count,
-      areaM2: c.count * areaMmToM2(w, h, c.circle),
-      circle: c.circle,
-    };
-  });
-  const sectionCount = sections.reduce((n, s) => n + s.count, 0);
-  const sectionAreaM2 = sections.reduce((n, s) => n + s.areaM2, 0);
-  const panelCount = t24 ? countWholePanelsFromArea(layers, true) : 0;
-  const perimeterM = perimeterMm / 1000;
-  const hangers = hangerCount;
+  const figures = sumFigurePlan(layers);
 
   if (!t24) {
     return {
-      figureCount,
-      figureAreaM2: 0,
-      perimeterM: 0,
+      figureCount: figures.figureCount,
       sections: [],
       sectionCount: 0,
       sectionAreaM2: 0,
       panelCount: 0,
       t24,
       grid:
-        figureCount > 0
+        figures.figureCount > 0
           ? {
               mainRunnerM: 0,
               crossRunnerM: 0,
@@ -817,22 +816,32 @@ export function calcSuspensionSystem(
     };
   }
 
+  let mainMm = 0;
+  let crossMm = 0;
+  let hangerCount = 0;
+  for (const { measured } of measureT24Grids(layers, layout)) {
+    mainMm += measured.mainMm;
+    crossMm += measured.crossMm;
+    for (const run of measured.mainRuns) {
+      hangerCount += hangerOffsetsMm(run.endMm - run.startMm).length;
+    }
+  }
+
+  const material = collectMaterial(layers);
   return {
-    figureCount,
-    figureAreaM2,
-    perimeterM,
-    sections,
-    sectionCount,
-    sectionAreaM2,
-    panelCount,
+    figureCount: figures.figureCount,
+    sections: material.sections,
+    sectionCount: material.sectionCount,
+    sectionAreaM2: material.sectionAreaM2,
+    panelCount: material.panelCount,
     t24,
     grid:
-      figureCount > 0
+      figures.figureCount > 0
         ? {
             mainRunnerM: mainMm / 1000,
             crossRunnerM: crossMm / 1000,
-            wallAngleM: perimeterM,
-            hangers,
+            wallAngleM: figures.perimeterMm / 1000,
+            hangers: hangerCount,
           }
         : null,
   };

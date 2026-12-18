@@ -203,10 +203,6 @@ export function drawGrid(
   ctx.restore();
 }
 
-export function formatSizeLabel(w: number, h: number): string {
-  return formatSizeMm(w, h);
-}
-
 export function drawSizeLabel(
   ctx: CanvasRenderingContext2D,
   obj: CanvasObject,
@@ -230,7 +226,7 @@ export function drawSizeLabel(
     if (declared && declared.w > 0 && declared.h > 0) {
       return `${formatMm(declared.w)} × ${formatMm(declared.h)} мм`;
     }
-    return formatSizeLabel(Math.max(b.w, 1), Math.max(b.h, 1));
+    return formatSizeMm(Math.max(b.w, 1), Math.max(b.h, 1));
   })();
 
   const fontSize = Math.max(11, 12 / zoom);
@@ -257,33 +253,6 @@ export function drawSizeLabel(
   ctx.fillStyle = '#f4f7f4';
   ctx.fillText(label, tx, ty - padY);
   ctx.restore();
-}
-
-export function countSectionsBySize(
-  layers: { objects: CanvasObject[]; visible?: boolean }[],
-): Array<{ w: number; h: number; count: number; circle: boolean }> {
-  const map = new Map<string, { w: number; h: number; count: number; circle: boolean }>();
-  for (const layer of layers) {
-    if (layer.visible === false) continue;
-    for (const obj of layer.objects) {
-      if (
-        (obj.type !== 'rect' && obj.type !== 'ellipse') ||
-        !obj.section ||
-        !obj.sizeMm
-      ) {
-        continue;
-      }
-      const w = obj.sizeMm.w;
-      const h = obj.sizeMm.h;
-      if (w <= 0 || h <= 0) continue;
-      const circle = obj.type === 'ellipse';
-      const key = circle ? `d${w}` : `${w}×${h}`;
-      const prev = map.get(key);
-      if (prev) prev.count += 1;
-      else map.set(key, { w, h, count: 1, circle });
-    }
-  }
-  return [...map.values()].sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h);
 }
 
 const MAIN_RUNNER_COLOR = '#1d4ed8';
@@ -378,32 +347,6 @@ export function drawFigurePlanMetrics(
     ty += fontSize + lineGap;
   }
   ctx.restore();
-}
-
-/** Scale and clamp so the shape always fits inside the canvas. */
-export function fitRectToCanvas(
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  canvasW: number,
-  canvasH: number,
-  padding = 24,
-): { x: number; y: number; w: number; h: number } {
-  const maxW = Math.max(1, canvasW - padding * 2);
-  const maxH = Math.max(1, canvasH - padding * 2);
-  let nw = Math.max(1, w);
-  let nh = Math.max(1, h);
-  const scale = Math.min(1, maxW / nw, maxH / nh);
-  nw = Math.max(1, Math.round(nw * scale));
-  nh = Math.max(1, Math.round(nh * scale));
-  let nx = x;
-  let ny = y;
-  nx = Math.min(Math.max(padding, nx), canvasW - padding - nw);
-  ny = Math.min(Math.max(padding, ny), canvasH - padding - nh);
-  if (nx + nw > canvasW - padding) nx = Math.max(padding, canvasW - padding - nw);
-  if (ny + nh > canvasH - padding) ny = Math.max(padding, canvasH - padding - nh);
-  return { x: Math.round(nx), y: Math.round(ny), w: nw, h: nh };
 }
 
 export function getObjectBounds(obj: CanvasObject): {
@@ -745,87 +688,4 @@ export function drawEndpointSnapHint(
   ctx.fillStyle = '#2f6f4e';
   ctx.fill();
   ctx.restore();
-}
-
-/** Flood-fill on ImageData (RGBA) */
-export function floodFill(
-  imageData: ImageData,
-  startX: number,
-  startY: number,
-  fillColor: [number, number, number, number],
-  tolerance = 32,
-) {
-  const { width, height, data } = imageData;
-  const sx = Math.floor(startX);
-  const sy = Math.floor(startY);
-  if (sx < 0 || sy < 0 || sx >= width || sy >= height) return;
-
-  const idx = (sy * width + sx) * 4;
-  const target: [number, number, number, number] = [
-    data[idx],
-    data[idx + 1],
-    data[idx + 2],
-    data[idx + 3],
-  ];
-
-  if (colorsMatch(target, fillColor, 0)) return;
-
-  const stack: Array<[number, number]> = [[sx, sy]];
-  const visited = new Uint8Array(width * height);
-
-  while (stack.length) {
-    const [x, y] = stack.pop()!;
-    const i = y * width + x;
-    if (visited[i]) continue;
-    visited[i] = 1;
-
-    const p = i * 4;
-    const current: [number, number, number, number] = [
-      data[p],
-      data[p + 1],
-      data[p + 2],
-      data[p + 3],
-    ];
-    if (!colorsMatch(current, target, tolerance)) continue;
-
-    data[p] = fillColor[0];
-    data[p + 1] = fillColor[1];
-    data[p + 2] = fillColor[2];
-    data[p + 3] = fillColor[3];
-
-    if (x > 0) stack.push([x - 1, y]);
-    if (x < width - 1) stack.push([x + 1, y]);
-    if (y > 0) stack.push([x, y - 1]);
-    if (y < height - 1) stack.push([x, y + 1]);
-  }
-}
-
-function colorsMatch(
-  a: [number, number, number, number],
-  b: [number, number, number, number],
-  tolerance: number,
-) {
-  return (
-    Math.abs(a[0] - b[0]) <= tolerance &&
-    Math.abs(a[1] - b[1]) <= tolerance &&
-    Math.abs(a[2] - b[2]) <= tolerance &&
-    Math.abs(a[3] - b[3]) <= tolerance
-  );
-}
-
-export function hexToRgba(hex: string, opacity: number): [number, number, number, number] {
-  const h = hex.replace('#', '');
-  const full =
-    h.length === 3
-      ? h
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : h;
-  const n = parseInt(full, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, Math.round(opacity * 255)];
-}
-
-export function rgbToHex(r: number, g: number, b: number): string {
-  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }

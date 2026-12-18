@@ -9,7 +9,7 @@ import { StatusBar } from './components/StatusBar';
 export default function App() {
   return (
     <CanvasProvider>
-      <div className="app-shell app-shell-no-toolbar">
+      <div className="app-shell">
         <div className="app-main">
           <TopBar />
           <div className="workspace">

@@ -26,8 +26,7 @@ import { uid } from '../utils/id';
 import { lengthPxToMmScaled, pxSizeToMmCalibrated } from '../utils/layout';
 import {
   collectFigurePlanMetrics,
-  collectHangerPoints,
-  collectRunnerLines,
+  collectT24Overlay,
 } from '../utils/suspension';
 import {
   buildShapeFromBounds,
@@ -223,9 +222,9 @@ export function CanvasStage() {
       sectionInsetXMm: state.sectionInsetXMm,
       sectionInsetYMm: state.sectionInsetYMm,
     };
-    const runners = collectRunnerLines(layers, materialLayout);
-    drawRunnerLines(ctx, runners.main, runners.cross);
-    drawHangerPoints(ctx, collectHangerPoints(layers, materialLayout));
+    const overlay = collectT24Overlay(layers, materialLayout);
+    drawRunnerLines(ctx, overlay.main, overlay.cross);
+    drawHangerPoints(ctx, overlay.hangers);
     drawFigurePlanMetrics(ctx, collectFigurePlanMetrics(layers), settings.width);
 
     if (selectedIds.length) {

@@ -2,11 +2,7 @@ import type { CanvasObject, Layer, Point } from '../types';
 import { getObjectBounds, moveObject } from './draw';
 import { mmToPx, pxToMm, roundMm } from './units';
 
-export const CANVAS_PAD_PX = 48;
-
-export function canvasPaddingPx(): number {
-  return CANVAS_PAD_PX;
-}
+const CANVAS_PAD_PX = 48;
 
 export function contentBounds(layers: Layer[]): {
   x: number;
@@ -126,16 +122,6 @@ export function naturalSizePx(widthMm: number, heightMm: number): { w: number; h
   };
 }
 
-/** Scale object around a fixed pivot point. */
-export function scaleObjectAround(
-  obj: CanvasObject,
-  ox: number,
-  oy: number,
-  scale: number,
-): CanvasObject {
-  return scaleObject(obj, ox, oy, scale, ox, oy);
-}
-
 function pointInRect(
   px: number,
   py: number,
@@ -203,15 +189,6 @@ export function findScaleRefObject(layers: Layer[]): CanvasObject | null {
   return null;
 }
 
-/** @deprecated Use findScaleRefObject — kept for line-specific callers. */
-export function findScaleRefLine(
-  layers: Layer[],
-): Extract<CanvasObject, { type: 'line' | 'arrow' }> | null {
-  const ref = findScaleRefObject(layers);
-  if (ref && (ref.type === 'line' || ref.type === 'arrow')) return ref;
-  return null;
-}
-
 /** Mark one object as scale reference; clear the flag on others. */
 export function markScaleRef(layers: Layer[], objectId: string): Layer[] {
   return layers.map((layer) => ({
@@ -262,16 +239,6 @@ export function lengthPxToMmScaled(
   const mpp = findDrawingMmPerPx(layers, line);
   if (mpp != null) return lengthPx * mpp;
   return pxToMm(lengthPx);
-}
-
-export function lengthMmToPxScaled(
-  lengthMm: number,
-  layers: Layer[],
-  line: Extract<CanvasObject, { type: 'line' | 'arrow' }>,
-): number {
-  const mpp = findDrawingMmPerPx(layers, line);
-  if (mpp != null && mpp > 0) return lengthMm / mpp;
-  return mmToPx(lengthMm);
 }
 
 /** Whether a line/arrow lies on top of (overlaps) an image. */

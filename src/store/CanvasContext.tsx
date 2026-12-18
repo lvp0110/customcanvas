@@ -10,7 +10,6 @@ import type {
   AppState,
   CanvasObject,
   CanvasSettings,
-  FillStyle,
   Layer,
   StrokeStyle,
   Tool,
@@ -54,20 +53,14 @@ const defaultStroke: StrokeStyle = {
   dash: [],
 };
 
-const defaultFill: FillStyle = {
-  color: '#000000',
-  opacity: 1,
-  enabled: false,
-};
-
-function createLayer(name: string, objects: CanvasObject[] = []): Layer {
+function createLayer(name: string): Layer {
   return {
     id: uid('layer'),
     name,
     visible: true,
     locked: false,
     opacity: 1,
-    objects,
+    objects: [],
   };
 }
 
@@ -80,9 +73,6 @@ function createInitialState(): AppState {
     selectedIds: [],
     tool: 'select',
     stroke: { ...defaultStroke, color: themeCanvas.ink },
-    fill: defaultFill,
-    fontSize: 24,
-    fontFamily: 'DM Sans, sans-serif',
     polygonSides: 6,
     sectionInsetXMm: 0,
     sectionInsetYMm: 0,
@@ -103,7 +93,6 @@ function createInitialState(): AppState {
       snapToGrid: false,
     },
     view: { zoom: 1, offsetX: 0, offsetY: 0 },
-    recentColors: ['#1a1a1a', '#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#8b5cf6', '#ffffff'],
   };
 }
 
@@ -138,14 +127,10 @@ type Action =
       circlePrefer?: CircleLayoutPrefer;
     }
   | { type: 'SET_STROKE'; patch: Partial<StrokeStyle> }
-  | { type: 'SET_FILL'; patch: Partial<FillStyle> }
-  | { type: 'SET_FONT'; fontSize?: number; fontFamily?: string }
   | { type: 'SET_SETTINGS'; patch: Partial<CanvasSettings> }
   | { type: 'SET_VIEW'; patch: Partial<ViewState> }
-  | { type: 'SET_ACTIVE_LAYER'; id: string }
   | { type: 'SET_SELECTED'; ids: string[] }
   | { type: 'ADD_OBJECT'; object: CanvasObject; pushHistory?: boolean }
-  | { type: 'ADD_OBJECTS'; objects: CanvasObject[] }
   | {
       type: 'TOGGLE_SHAPE_SECTIONS';
       parentId?: string;
@@ -157,7 +142,6 @@ type Action =
   | { type: 'ADD_OBJECT_AND_FIT'; object: CanvasObject }
   | { type: 'UPDATE_OBJECT'; id: string; object: CanvasObject; pushHistory?: boolean }
   | { type: 'UPDATE_OBJECT_AND_FIT'; id: string; object: CanvasObject }
-  | { type: 'RESIZE_LINE_WITH_IMAGES'; lineId: string; lengthMm: number }
   | { type: 'CALIBRATE_DRAWING_BY_LINE'; lineId: string; lengthMm: number }
   | { type: 'APPLY_SCALE_CALIBRATION'; lineId: string; lengthMm: number }
   | { type: 'SET_IMAGES_VISIBLE'; visible: boolean }
@@ -165,17 +149,9 @@ type Action =
   | { type: 'DELETE_SELECTED' }
   | { type: 'MOVE_SELECTED'; dx: number; dy: number; pushHistory?: boolean }
   | { type: 'CLEAR_ACTIVE_LAYER' }
-  | { type: 'ADD_LAYER' }
-  | { type: 'DELETE_LAYER'; id: string }
-  | { type: 'DUPLICATE_LAYER'; id: string }
-  | { type: 'RENAME_LAYER'; id: string; name: string }
-  | { type: 'UPDATE_LAYER'; id: string; patch: Partial<Layer>; pushHistory?: boolean }
-  | { type: 'REORDER_LAYER'; id: string; direction: 'up' | 'down' }
-  | { type: 'PUSH_COLOR'; color: string }
   | { type: 'REMAP_THEME_COLORS'; fromInk: string; toInk: string }
   | { type: 'UNDO' }
-  | { type: 'REDO' }
-  | { type: 'REPLACE_LAYERS'; layers: Layer[]; pushHistory?: boolean };
+  | { type: 'REDO' };
 
 function snapshot(state: AppState): HistorySnapshot {
   return {
@@ -420,20 +396,6 @@ function reducer(state: StoreState, action: Action): StoreState {
         ...state,
         present: { ...present, stroke: { ...present.stroke, ...action.patch } },
       };
-    case 'SET_FILL':
-      return {
-        ...state,
-        present: { ...present, fill: { ...present.fill, ...action.patch } },
-      };
-    case 'SET_FONT':
-      return {
-        ...state,
-        present: {
-          ...present,
-          fontSize: action.fontSize ?? present.fontSize,
-          fontFamily: action.fontFamily ?? present.fontFamily,
-        },
-      };
     case 'SET_SETTINGS':
       return {
         ...state,
@@ -444,11 +406,6 @@ function reducer(state: StoreState, action: Action): StoreState {
         ...state,
         present: { ...present, view: { ...present.view, ...action.patch } },
       };
-    case 'SET_ACTIVE_LAYER':
-      return {
-        ...state,
-        present: { ...present, activeLayerId: action.id, selectedIds: [] },
-      };
     case 'SET_SELECTED':
       return { ...state, present: { ...present, selectedIds: action.ids } };
     case 'ADD_OBJECT': {
@@ -457,22 +414,6 @@ function reducer(state: StoreState, action: Action): StoreState {
         objects: [...layer.objects, action.object],
       }));
       return withHistory(state, next, action.pushHistory !== false);
-    }
-    case 'ADD_OBJECTS': {
-      if (!action.objects.length) return state;
-      const next = updateActiveLayer(present, (layer) => ({
-        ...layer,
-        objects: [...layer.objects, ...action.objects],
-      }));
-      return withHistory(
-        state,
-        {
-          ...next,
-          selectedIds: action.objects.map((o) => o.id),
-          tool: 'select',
-        },
-        true,
-      );
     }
     case 'TOGGLE_SHAPE_SECTIONS': {
       const active = present.layers.find((l) => l.id === present.activeLayerId);
@@ -818,16 +759,6 @@ function reducer(state: StoreState, action: Action): StoreState {
         true,
       );
     }
-    case 'RESIZE_LINE_WITH_IMAGES': {
-      const lengthMm = Math.max(0.1, action.lengthMm);
-      const layers = resizeLineWithUnderlayImages(
-        present.layers,
-        action.lineId,
-        lengthMm,
-      );
-      if (!layers) return state;
-      return withHistory(state, { ...present, layers }, true);
-    }
     case 'CALIBRATE_DRAWING_BY_LINE': {
       const lengthMm = Math.max(0.1, action.lengthMm);
       const layers = calibrateDrawingByLine(
@@ -902,80 +833,6 @@ function reducer(state: StoreState, action: Action): StoreState {
       const next = updateActiveLayer(present, (layer) => ({ ...layer, objects: [] }));
       return withHistory(state, { ...next, selectedIds: [] }, true);
     }
-    case 'ADD_LAYER': {
-      const layer = createLayer(`Слой ${present.layers.length + 1}`);
-      return withHistory(
-        state,
-        {
-          ...present,
-          layers: [...present.layers, layer],
-          activeLayerId: layer.id,
-          selectedIds: [],
-        },
-        true,
-      );
-    }
-    case 'DELETE_LAYER': {
-      if (present.layers.length <= 1) return state;
-      const layers = present.layers.filter((l) => l.id !== action.id);
-      const activeLayerId =
-        present.activeLayerId === action.id ? layers[layers.length - 1].id : present.activeLayerId;
-      return withHistory(state, { ...present, layers, activeLayerId, selectedIds: [] }, true);
-    }
-    case 'DUPLICATE_LAYER': {
-      const source = present.layers.find((l) => l.id === action.id);
-      if (!source) return state;
-      const copy: Layer = {
-        ...structuredClone(source),
-        id: uid('layer'),
-        name: `${source.name} копия`,
-      };
-      const idx = present.layers.findIndex((l) => l.id === action.id);
-      const layers = [...present.layers];
-      layers.splice(idx + 1, 0, copy);
-      return withHistory(
-        state,
-        { ...present, layers, activeLayerId: copy.id, selectedIds: [] },
-        true,
-      );
-    }
-    case 'RENAME_LAYER': {
-      return {
-        ...state,
-        present: {
-          ...present,
-          layers: present.layers.map((l) =>
-            l.id === action.id ? { ...l, name: action.name } : l,
-          ),
-        },
-      };
-    }
-    case 'UPDATE_LAYER': {
-      const next = {
-        ...present,
-        layers: present.layers.map((l) =>
-          l.id === action.id ? { ...l, ...action.patch, id: l.id } : l,
-        ),
-      };
-      return withHistory(state, next, action.pushHistory !== false);
-    }
-    case 'REORDER_LAYER': {
-      const idx = present.layers.findIndex((l) => l.id === action.id);
-      if (idx < 0) return state;
-      const target = action.direction === 'up' ? idx + 1 : idx - 1;
-      if (target < 0 || target >= present.layers.length) return state;
-      const layers = [...present.layers];
-      const [item] = layers.splice(idx, 1);
-      layers.splice(target, 0, item);
-      return withHistory(state, { ...present, layers }, true);
-    }
-    case 'PUSH_COLOR': {
-      const recentColors = [
-        action.color,
-        ...present.recentColors.filter((c) => c !== action.color),
-      ].slice(0, 12);
-      return { ...state, present: { ...present, recentColors } };
-    }
     case 'REMAP_THEME_COLORS': {
       const layers = remapThemeInkOnLayers(
         present.layers,
@@ -990,13 +847,6 @@ function reducer(state: StoreState, action: Action): StoreState {
           stroke: { ...present.stroke, color: action.toInk },
         },
       };
-    }
-    case 'REPLACE_LAYERS': {
-      return withHistory(
-        state,
-        { ...present, layers: action.layers, selectedIds: [] },
-        action.pushHistory !== false,
-      );
     }
     case 'UNDO': {
       if (!state.past.length) return state;
