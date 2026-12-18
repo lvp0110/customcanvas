@@ -348,7 +348,8 @@ button {
   min-height: 0;
   border-left: 1px solid var(--panel-border);
   background: var(--panel);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .panel {
@@ -357,6 +358,21 @@ button {
   overflow-x: hidden;
   overflow-y: auto;
   min-width: 0;
+}
+
+/* Keep the calculation and scale blocks at full height. The shape panel
+   shrinks and scrolls first, so runner and hanger totals stay visible
+   when a gap adds extra section-size rows. */
+.right-rail > .panel {
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.right-rail > .add-shape-panel {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .layers-panel {
@@ -447,6 +463,69 @@ button {
 
 .add-shape-tools .field:last-child {
   margin-bottom: 0;
+}
+
+.suspension-calc-panel {
+  background: var(--panel);
+}
+
+.calc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calc-list-result {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.calc-subtitle {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.calc-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.calc-row span {
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.calc-row strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.calc-section-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.calc-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 .scale-line-panel {

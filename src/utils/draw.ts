@@ -285,6 +285,25 @@ export function countSectionsBySize(
   return [...map.values()].sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h);
 }
 
+/** Schematic hanger marks on main runners. */
+export function drawHangerPoints(
+  ctx: CanvasRenderingContext2D,
+  points: { x: number; y: number }[],
+) {
+  if (!points.length) return;
+  ctx.save();
+  for (const p of points) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#e11d2e';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Legend on canvas: how many sections of each size type + total area. */
 export function drawSectionCounts(
   ctx: CanvasRenderingContext2D,

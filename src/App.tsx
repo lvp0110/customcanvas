@@ -2,6 +2,7 @@ import { CanvasProvider } from './store/CanvasContext';
 import { TopBar } from './components/TopBar';
 import { CanvasStage } from './components/CanvasStage';
 import { AddShapePanel } from './components/AddShapePanel';
+import { SuspensionCalcPanel } from './components/SuspensionCalcPanel';
 import { ScaleByLinePanel } from './components/ScaleByLinePanel';
 import { StatusBar } from './components/StatusBar';
 
@@ -15,6 +16,7 @@ export default function App() {
             <CanvasStage />
             <aside className="right-rail">
               <AddShapePanel />
+              <SuspensionCalcPanel />
               <ScaleByLinePanel />
             </aside>
           </div>
