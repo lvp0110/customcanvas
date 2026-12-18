@@ -1,6 +1,5 @@
 import type { CanvasObject, FillStyle, Layer, Point, StrokeStyle } from '../types';
 import {
-  areaMmToM2,
   formatAreaM2,
   formatLengthMm,
   formatMm,
@@ -214,8 +213,10 @@ export function drawSizeLabel(
   zoom = 1,
 ) {
   if (obj.type === 'path' && obj.erase) return;
-  // Section cells: no individual size labels — counts are drawn separately.
+  // Section cells: no individual size labels.
   if ((obj.type === 'rect' || obj.type === 'ellipse') && obj.section) return;
+  // Room figures show area and perimeter in the canvas badge, not a size label.
+  if (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'polygon') return;
 
   const b = getObjectBounds(obj);
   if (!Number.isFinite(b.w) || !Number.isFinite(b.h)) return;
@@ -285,6 +286,36 @@ export function countSectionsBySize(
   return [...map.values()].sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h);
 }
 
+const MAIN_RUNNER_COLOR = '#1d4ed8';
+const CROSS_RUNNER_COLOR = '#c2410c';
+
+/** T-24 runners: main and cross in different colors. */
+export function drawRunnerLines(
+  ctx: CanvasRenderingContext2D,
+  main: { x1: number; y1: number; x2: number; y2: number }[],
+  cross: { x1: number; y1: number; x2: number; y2: number }[],
+) {
+  if (!main.length && !cross.length) return;
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = 2.5;
+  const stroke = (
+    lines: { x1: number; y1: number; x2: number; y2: number }[],
+    color: string,
+  ) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (const line of lines) {
+      ctx.moveTo(line.x1, line.y1);
+      ctx.lineTo(line.x2, line.y2);
+    }
+    ctx.stroke();
+  };
+  stroke(cross, CROSS_RUNNER_COLOR);
+  stroke(main, MAIN_RUNNER_COLOR);
+  ctx.restore();
+}
+
 /** Schematic hanger marks on main runners. */
 export function drawHangerPoints(
   ctx: CanvasRenderingContext2D,
@@ -304,29 +335,19 @@ export function drawHangerPoints(
   ctx.restore();
 }
 
-/** Legend on canvas: how many sections of each size type + total area. */
-export function drawSectionCounts(
+/** Canvas badge: room figure area and perimeter only. */
+export function drawFigurePlanMetrics(
   ctx: CanvasRenderingContext2D,
-  layers: { objects: CanvasObject[]; visible?: boolean }[],
+  metrics: { areaM2: number; perimeterM: number } | null,
   canvasW: number,
 ) {
-  const counts = countSectionsBySize(layers);
-  if (!counts.length) return;
+  if (!metrics) return;
 
-  const title = 'Секции';
-  const lines = counts.map((c) =>
-    c.circle
-      ? `Ø${formatMm(c.w)} — ${c.count} шт`
-      : `${formatMm(c.w)} × ${formatMm(c.h)} — ${c.count} шт`,
-  );
-  const totalM2 = counts.reduce(
-    (sum, c) => sum + c.count * areaMmToM2(c.w, c.h, c.circle),
-    0,
-  );
-  const areaLine = `Площадь: ${formatAreaM2(totalM2)} м²`;
-
+  const lines = [
+    `Площадь: ${formatAreaM2(metrics.areaM2)} м²`,
+    `Периметр: ${formatAreaM2(metrics.perimeterM)} м`,
+  ];
   const fontSize = 12;
-  const titleSize = 11;
   const padX = 12;
   const padY = 10;
   const lineGap = 4;
@@ -337,19 +358,9 @@ export function drawSectionCounts(
   for (const line of lines) {
     maxText = Math.max(maxText, ctx.measureText(line).width);
   }
-  maxText = Math.max(maxText, ctx.measureText(areaLine).width);
-  ctx.font = `600 ${titleSize}px "DM Sans", sans-serif`;
-  maxText = Math.max(maxText, ctx.measureText(title).width);
 
   const boxW = maxText + padX * 2;
-  const boxH =
-    padY * 2 +
-    titleSize +
-    6 +
-    lines.length * fontSize +
-    (lines.length - 1) * lineGap +
-    8 +
-    fontSize;
+  const boxH = padY * 2 + lines.length * fontSize + (lines.length - 1) * lineGap;
   const boxX = Math.max(12, canvasW - boxW - 12);
   const boxY = 12;
 
@@ -358,23 +369,14 @@ export function drawSectionCounts(
   ctx.roundRect(boxX, boxY, boxW, boxH, 8);
   ctx.fill();
 
-  ctx.fillStyle = '#9db5a5';
-  ctx.font = `600 ${titleSize}px "DM Sans", sans-serif`;
+  ctx.fillStyle = '#f4f7f4';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(title, boxX + padX, boxY + padY);
-
-  ctx.fillStyle = '#f4f7f4';
-  ctx.font = `600 ${fontSize}px "DM Sans", sans-serif`;
-  let ty = boxY + padY + titleSize + 6;
+  let ty = boxY + padY;
   for (const line of lines) {
     ctx.fillText(line, boxX + padX, ty);
     ty += fontSize + lineGap;
   }
-
-  ty += 4;
-  ctx.fillStyle = '#9db5a5';
-  ctx.fillText(areaLine, boxX + padX, ty);
   ctx.restore();
 }
 

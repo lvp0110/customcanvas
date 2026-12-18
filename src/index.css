@@ -469,6 +469,10 @@ button {
   background: var(--panel);
 }
 
+.suspension-calc-panel .panel-title {
+  margin-bottom: 8px;
+}
+
 .calc-list {
   display: flex;
   flex-direction: column;
@@ -482,10 +486,39 @@ button {
 }
 
 .calc-subtitle {
-  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.calc-subtitle[aria-expanded='false'] {
+  margin-bottom: 0;
+}
+
+.calc-subtitle-chevron {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--muted);
+  transform: rotate(0deg);
+  transition: transform 0.15s ease;
+}
+
+.calc-subtitle[aria-expanded='false'] .calc-subtitle-chevron {
+  transform: rotate(-90deg);
 }
 
 .calc-row {

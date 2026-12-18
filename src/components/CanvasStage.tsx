@@ -9,7 +9,8 @@ import {
   drawObject,
   drawResizeHandles,
   drawHangerPoints,
-  drawSectionCounts,
+  drawRunnerLines,
+  drawFigurePlanMetrics,
   drawSizeLabel,
   getObjectBounds,
   handleCursor,
@@ -23,7 +24,11 @@ import {
 } from '../utils/draw';
 import { uid } from '../utils/id';
 import { lengthPxToMmScaled, pxSizeToMmCalibrated } from '../utils/layout';
-import { collectHangerPoints } from '../utils/suspension';
+import {
+  collectFigurePlanMetrics,
+  collectHangerPoints,
+  collectRunnerLines,
+} from '../utils/suspension';
 import {
   buildShapeFromBounds,
   normalizeRect,
@@ -212,16 +217,16 @@ export function CanvasStage() {
       }
     }
 
-    drawHangerPoints(
-      ctx,
-      collectHangerPoints(layers, {
-        sectionGapXMm: state.sectionGapXMm,
-        sectionGapYMm: state.sectionGapYMm,
-        sectionInsetXMm: state.sectionInsetXMm,
-        sectionInsetYMm: state.sectionInsetYMm,
-      }),
-    );
-    drawSectionCounts(ctx, layers, settings.width);
+    const materialLayout = {
+      sectionGapXMm: state.sectionGapXMm,
+      sectionGapYMm: state.sectionGapYMm,
+      sectionInsetXMm: state.sectionInsetXMm,
+      sectionInsetYMm: state.sectionInsetYMm,
+    };
+    const runners = collectRunnerLines(layers, materialLayout);
+    drawRunnerLines(ctx, runners.main, runners.cross);
+    drawHangerPoints(ctx, collectHangerPoints(layers, materialLayout));
+    drawFigurePlanMetrics(ctx, collectFigurePlanMetrics(layers), settings.width);
 
     if (selectedIds.length) {
       const active = layers.find((l) => l.id === state.activeLayerId);

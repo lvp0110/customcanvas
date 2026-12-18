@@ -1,7 +1,7 @@
 import type { CanvasObject, Layer, Point } from '../types';
 import { countSectionsBySize, getObjectBounds } from './draw';
 import { findDrawingMmPerPx, pxSizeToMmCalibrated } from './layout';
-import { canFillWithSections, isSectionOfParent } from './shapes';
+import { canFillWithSections, isSectionOfParent, parseSectionPreset } from './shapes';
 import { areaMmToM2, PX_PER_MM } from './units';
 
 /** Snap tolerance for section edges, mm. */
@@ -21,6 +21,8 @@ export type SuspensionCalc = {
   sections: SuspensionSectionLine[];
   sectionCount: number;
   sectionAreaM2: number;
+  /** Whole material panels from panel area, rounded up. */
+  panelCount: number;
   /** T-24 applies only when the material is laid without gaps and insets. */
   t24: boolean;
   grid: {
@@ -38,6 +40,13 @@ export type MaterialLayout = {
   sectionInsetYMm: number;
 };
 
+/** T-24 output size is the laid module minus 6 mm on each side. */
+export const T24_MATERIAL_DEDUCT_MM = 6;
+
+export function t24MaterialSizeMm(sizeMm: number): number {
+  return Math.max(0, sizeMm - T24_MATERIAL_DEDUCT_MM);
+}
+
 /** Подсистема Т-24: материал без зазоров и без отступов. */
 export function isT24MaterialLayout(layout: MaterialLayout): boolean {
   return (
@@ -50,7 +59,15 @@ export function isT24MaterialLayout(layout: MaterialLayout): boolean {
 
 type RectMm = { x: number; y: number; w: number; h: number };
 type Interval = { a: number; b: number };
-type MainRun = { xMm: number; y0: number; y1: number };
+type RunnerAxis = 'v' | 'h';
+type MainRun = { axis: RunnerAxis; posMm: number; startMm: number; endMm: number };
+type RunnerSegMm = { axis: RunnerAxis; posMm: number; aMm: number; bMm: number };
+
+export type RunnerLine = { x1: number; y1: number; x2: number; y2: number };
+
+const PANEL_1200 = 1200;
+const PANEL_600 = 600;
+const SIZE_EPS_MM = 1.5;
 
 /** First hanger offset from the start of the main runner, mm. */
 export const HANGER_START_MM = 300;
@@ -103,6 +120,27 @@ function ellipsePerimeterMm(widthMm: number, heightMm: number): number {
   if (a <= 0 || b <= 0) return 0;
   const h = ((a - b) / (a + b)) ** 2;
   return Math.PI * (a + b) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)));
+}
+
+export function collectFigurePlanMetrics(layers: Layer[]): {
+  areaM2: number;
+  perimeterM: number;
+} | null {
+  let figureCount = 0;
+  let areaM2 = 0;
+  let perimeterMm = 0;
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    for (const obj of layer.objects) {
+      const metrics = figureMetrics(obj, layers);
+      if (!metrics) continue;
+      figureCount += 1;
+      areaM2 += metrics.areaM2;
+      perimeterMm += metrics.perimeterMm;
+    }
+  }
+  if (!figureCount) return null;
+  return { areaM2, perimeterM: perimeterMm / 1000 };
 }
 
 function figureMetrics(
@@ -386,16 +424,59 @@ function clipHorizontalToParent(
   return clipped;
 }
 
+function nearMm(value: number, target: number): boolean {
+  return Math.abs(value - target) <= SIZE_EPS_MM;
+}
+
+function is1200x600Section(
+  section: Extract<CanvasObject, { type: 'rect' }>,
+): boolean {
+  const preset = section.sectionPreset;
+  if (preset === '1200x600' || preset === '600x1200') return true;
+  const w = section.sizeMm?.w ?? 0;
+  const h = section.sizeMm?.h ?? 0;
+  return (
+    (nearMm(w, PANEL_1200) && nearMm(h, PANEL_600)) ||
+    (nearMm(w, PANEL_600) && nearMm(h, PANEL_1200))
+  );
+}
+
+/**
+ * Main runner axis.
+ * Default T-24: vertical. For 1200×600 the main runner follows the long side.
+ */
+function mainRunnerAxis(
+  sections: Extract<CanvasObject, { type: 'rect' }>[],
+): RunnerAxis {
+  const sample =
+    sections.find(
+      (s) => s.sectionPreset === '1200x600' || s.sectionPreset === '600x1200',
+    ) ?? sections.find(is1200x600Section);
+  if (!sample) return 'v';
+  if (sample.sectionPreset === '1200x600') return 'h';
+  if (sample.sectionPreset === '600x1200') return 'v';
+  const w = sample.sizeMm?.w ?? 0;
+  const h = sample.sizeMm?.h ?? 0;
+  return w >= h ? 'h' : 'v';
+}
+
 /**
  * Length of internal section grid lines.
- * Vertical lines → main runner, horizontal lines → cross runner.
+ * Main runner follows mainAxis; the other axis is the cross runner.
  * Edges that meet the figure outline are excluded.
  */
 function measureSectionGridMm(
   parent: CanvasObject,
   sections: RectMm[],
   layers: Layer[],
-): { mainMm: number; crossMm: number; mainRuns: MainRun[] } {
+  mainAxis: RunnerAxis,
+): {
+  mainMm: number;
+  crossMm: number;
+  mainRuns: MainRun[];
+  mainSegs: RunnerSegMm[];
+  crossSegs: RunnerSegMm[];
+} {
   const frame = parentFrame(parent, layers);
   const poly = parentPointsMm(parent, frame);
 
@@ -419,7 +500,7 @@ function measureSectionGridMm(
   const measure = (
     map: Map<number, Interval[]>,
     axis: 'v' | 'h',
-  ): { total: number; runs: MainRun[] } => {
+  ): { total: number; runs: MainRun[]; segs: RunnerSegMm[] } => {
     const entries = [...map.entries()]
       .map(([pos, intervals]) => ({ pos, intervals }))
       .sort((a, b) => a.pos - b.pos);
@@ -442,6 +523,7 @@ function measureSectionGridMm(
 
     let total = 0;
     const runs: MainRun[] = [];
+    const segs: RunnerSegMm[] = [];
     for (const group of groups) {
       const pos = group.posSum / group.count;
       const kept: Interval[] = [];
@@ -458,26 +540,32 @@ function measureSectionGridMm(
           if (!pointInsideParent(parent, mid, frame, poly)) continue;
           if (pointOnParentBoundary(parent, mid, frame, poly)) continue;
           total += part.b - part.a;
-          if (axis === 'v') kept.push(part);
+          kept.push(part);
+          segs.push({ axis, posMm: pos, aMm: part.a, bMm: part.b });
         }
       }
-      if (axis === 'v' && kept.length) {
+      if (kept.length) {
         runs.push({
-          xMm: pos,
-          y0: Math.min(...kept.map((p) => p.a)),
-          y1: Math.max(...kept.map((p) => p.b)),
+          axis,
+          posMm: pos,
+          startMm: Math.min(...kept.map((p) => p.a)),
+          endMm: Math.max(...kept.map((p) => p.b)),
         });
       }
     }
-    return { total, runs };
+    return { total, runs, segs };
   };
 
-  const main = measure(vertical, 'v');
-  const cross = measure(horizontal, 'h');
+  const verticalMeasure = measure(vertical, 'v');
+  const horizontalMeasure = measure(horizontal, 'h');
+  const main = mainAxis === 'h' ? horizontalMeasure : verticalMeasure;
+  const cross = mainAxis === 'h' ? verticalMeasure : horizontalMeasure;
   return {
     mainMm: main.total,
     crossMm: cross.total,
     mainRuns: main.runs,
+    mainSegs: main.segs,
+    crossSegs: cross.segs,
   };
 }
 
@@ -509,32 +597,76 @@ function mmPointToCanvas(
   };
 }
 
-/** Hanger positions on main runners: 300 mm from the start, then every 900 mm. */
-export function collectHangerPoints(
+function runnerSegToCanvas(
+  seg: RunnerSegMm,
+  frame: ReturnType<typeof parentFrame>,
+): RunnerLine {
+  if (seg.axis === 'v') {
+    const a = mmPointToCanvas(seg.posMm, seg.aMm, frame);
+    const b = mmPointToCanvas(seg.posMm, seg.bMm, frame);
+    return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+  }
+  const a = mmPointToCanvas(seg.aMm, seg.posMm, frame);
+  const b = mmPointToCanvas(seg.bMm, seg.posMm, frame);
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+}
+
+function forEachT24Grid(
   layers: Layer[],
   layout: MaterialLayout,
-): Point[] {
-  if (!isT24MaterialLayout(layout)) return [];
-  const points: Point[] = [];
+  visit: (
+    measured: ReturnType<typeof measureSectionGridMm>,
+    frame: ReturnType<typeof parentFrame>,
+  ) => void,
+) {
+  if (!isT24MaterialLayout(layout)) return;
   for (const layer of layers) {
     if (layer.visible === false) continue;
     for (const obj of layer.objects) {
       if (!canFillWithSections(obj)) continue;
       const frame = parentFrame(obj, layers);
-      const rects = collectRectSections(layers, obj.id).map((s) =>
-        sectionRectMm(s, frame),
-      );
+      const sections = collectRectSections(layers, obj.id);
+      const rects = sections.map((s) => sectionRectMm(s, frame));
       if (!rects.length) continue;
-      const { mainRuns } = measureSectionGridMm(obj, rects, layers);
-      for (const run of mainRuns) {
-        const length = run.y1 - run.y0;
-        for (const offset of hangerOffsetsMm(length)) {
-          points.push(mmPointToCanvas(run.xMm, run.y0 + offset, frame));
-        }
-      }
+      visit(measureSectionGridMm(obj, rects, layers, mainRunnerAxis(sections)), frame);
     }
   }
+}
+
+/** Hanger positions on main runners: 300 mm from the start, then every 900 mm. */
+export function collectHangerPoints(
+  layers: Layer[],
+  layout: MaterialLayout,
+): Point[] {
+  const points: Point[] = [];
+  forEachT24Grid(layers, layout, (measured, frame) => {
+    for (const run of measured.mainRuns) {
+      const length = run.endMm - run.startMm;
+      for (const offset of hangerOffsetsMm(length)) {
+        const along = run.startMm + offset;
+        points.push(
+          run.axis === 'v'
+            ? mmPointToCanvas(run.posMm, along, frame)
+            : mmPointToCanvas(along, run.posMm, frame),
+        );
+      }
+    }
+  });
   return points;
+}
+
+/** Internal main and cross runners drawn for the T-24 layout. */
+export function collectRunnerLines(
+  layers: Layer[],
+  layout: MaterialLayout,
+): { main: RunnerLine[]; cross: RunnerLine[] } {
+  const main: RunnerLine[] = [];
+  const cross: RunnerLine[] = [];
+  forEachT24Grid(layers, layout, (measured, frame) => {
+    for (const seg of measured.mainSegs) main.push(runnerSegToCanvas(seg, frame));
+    for (const seg of measured.crossSegs) cross.push(runnerSegToCanvas(seg, frame));
+  });
+  return { main, cross };
 }
 
 function collectRectSections(
@@ -549,6 +681,61 @@ function collectRectSections(
     }
   }
   return out;
+}
+
+function panelAreaMm2(w: number, h: number, circle: boolean): number {
+  if (w <= 0 || h <= 0) return 0;
+  return circle ? Math.PI * (w / 2) ** 2 : w * h;
+}
+
+/** Whole panels from laid panel area. A fractional remainder counts as the next panel. */
+function countWholePanelsFromArea(layers: Layer[], t24: boolean): number {
+  const groups = new Map<string, { areaMm2: number; panelMm2: number }>();
+
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    for (const obj of layer.objects) {
+      if (
+        (obj.type !== 'rect' && obj.type !== 'ellipse') ||
+        !obj.section ||
+        !obj.sizeMm ||
+        obj.sizeMm.w <= 0 ||
+        obj.sizeMm.h <= 0
+      ) {
+        continue;
+      }
+
+      const circle = obj.type === 'ellipse';
+      const parsed = obj.sectionPreset ? parseSectionPreset(obj.sectionPreset) : null;
+      const rawW = parsed?.w ?? obj.sizeMm.w;
+      const rawH = circle ? rawW : (parsed?.h ?? obj.sizeMm.h);
+      const pieceW = t24 ? t24MaterialSizeMm(obj.sizeMm.w) : obj.sizeMm.w;
+      const pieceH = circle
+        ? pieceW
+        : t24
+          ? t24MaterialSizeMm(obj.sizeMm.h)
+          : obj.sizeMm.h;
+      const nomW = t24 ? t24MaterialSizeMm(rawW) : rawW;
+      const nomH = circle ? nomW : t24 ? t24MaterialSizeMm(rawH) : rawH;
+      const key = obj.sectionPreset ?? (circle ? `d${rawW}` : `${rawW}x${rawH}`);
+      const prev = groups.get(key);
+      const areaMm2 = panelAreaMm2(pieceW, pieceH, circle);
+      if (prev) prev.areaMm2 += areaMm2;
+      else {
+        groups.set(key, {
+          areaMm2,
+          panelMm2: panelAreaMm2(nomW, nomH, circle),
+        });
+      }
+    }
+  }
+
+  let count = 0;
+  for (const group of groups.values()) {
+    if (group.panelMm2 <= 0 || group.areaMm2 <= 0) continue;
+    count += Math.ceil(group.areaMm2 / group.panelMm2 - 1e-9);
+  }
+  return count;
 }
 
 export function calcSuspensionSystem(
@@ -574,28 +761,37 @@ export function calcSuspensionSystem(
 
       if (!t24) continue;
       const frame = parentFrame(obj, layers);
-      const rects = collectRectSections(layers, obj.id).map((s) =>
-        sectionRectMm(s, frame),
-      );
+      const sectionsForParent = collectRectSections(layers, obj.id);
+      const rects = sectionsForParent.map((s) => sectionRectMm(s, frame));
       if (!rects.length) continue;
-      const measured = measureSectionGridMm(obj, rects, layers);
+      const measured = measureSectionGridMm(
+        obj,
+        rects,
+        layers,
+        mainRunnerAxis(sectionsForParent),
+      );
       mainMm += measured.mainMm;
       crossMm += measured.crossMm;
       for (const run of measured.mainRuns) {
-        hangerCount += hangerOffsetsMm(run.y1 - run.y0).length;
+        hangerCount += hangerOffsetsMm(run.endMm - run.startMm).length;
       }
     }
   }
 
   const counts = countSectionsBySize(layers);
-  const sections: SuspensionSectionLine[] = counts.map((c) => ({
-    label: c.circle ? `Ø${c.w}` : `${c.w}×${c.h}`,
-    count: c.count,
-    areaM2: c.count * areaMmToM2(c.w, c.h, c.circle),
-    circle: c.circle,
-  }));
+  const sections: SuspensionSectionLine[] = counts.map((c) => {
+    const w = t24MaterialSizeMm(c.w);
+    const h = c.circle ? w : t24MaterialSizeMm(c.h);
+    return {
+      label: c.circle ? `Ø${w}` : `${w}×${h}`,
+      count: c.count,
+      areaM2: c.count * areaMmToM2(w, h, c.circle),
+      circle: c.circle,
+    };
+  });
   const sectionCount = sections.reduce((n, s) => n + s.count, 0);
   const sectionAreaM2 = sections.reduce((n, s) => n + s.areaM2, 0);
+  const panelCount = t24 ? countWholePanelsFromArea(layers, true) : 0;
   const perimeterM = perimeterMm / 1000;
   const hangers = hangerCount;
 
@@ -607,6 +803,7 @@ export function calcSuspensionSystem(
       sections: [],
       sectionCount: 0,
       sectionAreaM2: 0,
+      panelCount: 0,
       t24,
       grid:
         figureCount > 0
@@ -627,6 +824,7 @@ export function calcSuspensionSystem(
     sections,
     sectionCount,
     sectionAreaM2,
+    panelCount,
     t24,
     grid:
       figureCount > 0
