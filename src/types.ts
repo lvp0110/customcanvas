@@ -177,8 +177,16 @@ export interface AppState {
   fontFamily: string;
   /** Sides for polygon draw tool. */
   polygonSides: number;
-  /** Inset from parent edge when placing sections, mm. */
-  sectionInsetMm: number;
+  /** Left and right inset when placing sections, mm. */
+  sectionInsetXMm: number;
+  /** Top and bottom inset when placing sections, mm. */
+  sectionInsetYMm: number;
+  /** Minimum left/right inset captured when centering, mm. */
+  sectionInsetFloorXMm: number;
+  /** Minimum top/bottom inset captured when centering, mm. */
+  sectionInsetFloorYMm: number;
+  /** Keep full section sizes and equalize opposite edge insets. */
+  sectionCenterInset: boolean;
   /** Horizontal gap between neighboring sections, mm. */
   sectionGapXMm: number;
   /** Vertical gap between neighboring sections, mm. */

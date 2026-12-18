@@ -611,6 +611,47 @@ button {
   font-weight: 700;
 }
 
+.section-inset-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px;
+  gap: 8px;
+  align-items: end;
+  margin-top: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.section-inset-fields .field {
+  margin-bottom: 0;
+}
+
+.section-inset-fields .section-center-btn {
+  margin-bottom: 0;
+}
+
+.section-inset-fields .field input {
+  width: 100%;
+  min-width: 0;
+}
+
+.section-center-btn {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  margin-top: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+}
+
+.section-center-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .panel-hint {
   margin: 0 0 12px;
   padding: 8px 10px;

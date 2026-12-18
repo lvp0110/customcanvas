@@ -34,13 +34,20 @@ export const SECTION_FILL: FillStyle = {
 export type DrawShapeKind = 'rect' | 'ellipse' | 'triangle' | 'polygon';
 
 export type SectionLayout = {
+  /** @deprecated Use insetXMm / insetYMm. */
   insetMm?: number;
+  /** Left and right inset, mm. Falls back to insetMm. */
+  insetXMm?: number;
+  /** Top and bottom inset, mm. Falls back to insetMm. */
+  insetYMm?: number;
   /** Horizontal gap between sections, mm. Falls back to gapMm. */
   gapXMm?: number;
   /** Vertical gap between sections, mm. Falls back to gapMm. */
   gapYMm?: number;
   /** @deprecated Use gapXMm / gapYMm. */
   gapMm?: number;
+  /** Keep full section sizes and equalize opposite edge insets. */
+  centerInset?: boolean;
 };
 
 export type SectionShape = 'rect' | 'circle';
@@ -371,6 +378,8 @@ export type SectionFillResult = {
   objects: CanvasObject[];
   /** Values to show in inset/gap fields (mm). */
   insetMm: number;
+  insetXMm: number;
+  insetYMm: number;
   gapXMm: number;
   gapYMm: number;
 };
@@ -380,6 +389,112 @@ function layoutGaps(layout: SectionLayout): { gapX: number; gapY: number } {
   return {
     gapX: Math.max(0, layout.gapXMm ?? legacy),
     gapY: Math.max(0, layout.gapYMm ?? legacy),
+  };
+}
+
+function layoutInsets(layout: SectionLayout): { insetX: number; insetY: number } {
+  const legacy = Math.max(0, layout.insetMm ?? 0);
+  return {
+    insetX: Math.max(0, layout.insetXMm ?? legacy),
+    insetY: Math.max(0, layout.insetYMm ?? legacy),
+  };
+}
+
+function insetResult(insetX: number, insetY: number): Pick<
+  SectionFillResult,
+  'insetMm' | 'insetXMm' | 'insetYMm'
+> {
+  const insetXMm = roundMm(insetX);
+  const insetYMm = roundMm(insetY);
+  return {
+    insetXMm,
+    insetYMm,
+    insetMm: roundMm((insetXMm + insetYMm) / 2),
+  };
+}
+
+/** How many full sections fit in `avail` without shrinking the last one. */
+function countFullSections(avail: number, size: number, gap: number): number {
+  if (avail < size - 1e-6 || size <= 0) return 0;
+  return Math.floor((avail + gap) / (size + gap) + 1e-9);
+}
+
+/**
+ * Place only full-size rect sections and split leftover space equally:
+ * left = right, top = bottom. Current inset is the minimum margin.
+ */
+function fillRectsCentered(
+  parent: CanvasObject,
+  sectionMm: { w: number; h: number },
+  layers: Layer[],
+  preset: string | undefined,
+  layout: SectionLayout,
+): SectionFillResult {
+  const { gapX, gapY } = layoutGaps(layout);
+  const { insetX: insetMinX, insetY: insetMinY } = layoutInsets(layout);
+  const empty: SectionFillResult = {
+    objects: [],
+    ...insetResult(insetMinX, insetMinY),
+    gapXMm: gapX,
+    gapYMm: gapY,
+  };
+  if (!canFillWithSections(parent)) return empty;
+
+  const bounds = getObjectBounds(parent);
+  if (bounds.w < 1 || bounds.h < 1) return empty;
+
+  const parentMm = parentSizeMm(parent, layers, bounds);
+  const sectionW = Math.max(0.1, sectionMm.w);
+  const sectionH = Math.max(0.1, sectionMm.h);
+  const mppX = parentMm.w / bounds.w;
+  const mppY = parentMm.h / bounds.h;
+  const presetKey = preset ?? sectionPresetKey(sectionW, sectionH, 'rect');
+
+  const nCols = countFullSections(parentMm.w - 2 * insetMinX, sectionW, gapX);
+  const nRows = countFullSections(parentMm.h - 2 * insetMinY, sectionH, gapY);
+  if (nCols < 1 || nRows < 1) return empty;
+
+  const blockW = nCols * sectionW + (nCols - 1) * gapX;
+  const blockH = nRows * sectionH + (nRows - 1) * gapY;
+  const insetX = (parentMm.w - blockW) / 2;
+  const insetY = (parentMm.h - blockH) / 2;
+
+  const cells: CanvasObject[] = [];
+  for (let row = 0; row < nRows; row++) {
+    for (let col = 0; col < nCols; col++) {
+      const xMm = insetX + col * (sectionW + gapX);
+      const yMm = insetY + row * (sectionH + gapY);
+      const x = bounds.x + xMm / mppX;
+      const y = bounds.y + yMm / mppY;
+      const w = sectionW / mppX;
+      const h = sectionH / mppY;
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      if (!pointInsideShape(parent, { x: cx, y: cy })) continue;
+
+      cells.push({
+        id: uid('rect'),
+        type: 'rect',
+        x,
+        y,
+        w,
+        h,
+        style: themeStroke(),
+        fill: { ...SECTION_FILL },
+        sizeMm: { w: roundMm(sectionW), h: roundMm(sectionH) },
+        section: true,
+        parentId: parent.id,
+        sectionPreset: presetKey,
+      });
+    }
+  }
+
+  if (!cells.length) return empty;
+  return {
+    objects: cells,
+    ...insetResult(insetX, insetY),
+    gapXMm: gapX,
+    gapYMm: gapY,
   };
 }
 
@@ -404,7 +519,12 @@ export function fillCirclesEvenly(
   layers: Layer[],
   preset?: string,
 ): SectionFillResult {
-  const empty: SectionFillResult = { objects: [], insetMm: 0, gapXMm: 0, gapYMm: 0 };
+  const empty: SectionFillResult = {
+    objects: [],
+    ...insetResult(0, 0),
+    gapXMm: 0,
+    gapYMm: 0,
+  };
   if (!canFillWithSections(parent)) return empty;
 
   const bounds = getObjectBounds(parent);
@@ -460,7 +580,7 @@ export function fillCirclesEvenly(
 
   return {
     objects,
-    insetMm: roundMm((insetX + insetY) / 2),
+    ...insetResult(insetX, insetY),
     gapXMm: roundMm(gapX),
     gapYMm: roundMm(gapY),
   };
@@ -529,11 +649,11 @@ export function fillCirclesManualEven(
   prefer: CircleLayoutPrefer = 'gap',
   preset?: string,
 ): SectionFillResult {
-  const insetIn = Math.max(0, layout.insetMm ?? 0);
+  const { insetX: insetInX, insetY: insetInY } = layoutInsets(layout);
   const { gapX: gapXIn, gapY: gapYIn } = layoutGaps(layout);
   const empty: SectionFillResult = {
     objects: [],
-    insetMm: insetIn,
+    ...insetResult(insetInX, insetInY),
     gapXMm: gapXIn,
     gapYMm: gapYIn,
   };
@@ -552,7 +672,8 @@ export function fillCirclesManualEven(
   let placeGapY = 0;
   let nCols = 0;
   let nRows = 0;
-  let showInset = insetIn;
+  let showInsetX = insetInX;
+  let showInsetY = insetInY;
   let showGapX = gapXIn;
   let showGapY = gapYIn;
 
@@ -567,13 +688,14 @@ export function fillCirclesManualEven(
     const blockH = nRows * D + (nRows - 1) * placeGapY;
     placeInsetX = (parentMm.w - blockW) / 2;
     placeInsetY = (parentMm.h - blockH) / 2;
-    showInset = roundMm((placeInsetX + placeInsetY) / 2);
+    showInsetX = roundMm(placeInsetX);
+    showInsetY = roundMm(placeInsetY);
     showGapX = roundMm(gapXIn);
     showGapY = roundMm(gapYIn);
   } else {
     // Fixed outer inset → new inner contour; evenly pack circles inside it.
-    const availW = parentMm.w - 2 * insetIn;
-    const availH = parentMm.h - 2 * insetIn;
+    const availW = parentMm.w - 2 * insetInX;
+    const availH = parentMm.h - 2 * insetInY;
     if (availW < D - 1e-6 || availH < D - 1e-6) return empty;
     nCols = Math.floor(availW / D + 1e-9);
     nRows = Math.floor(availH / D + 1e-9);
@@ -584,9 +706,10 @@ export function fillCirclesManualEven(
     const spaceY = (availH - nRows * D) / (nRows + 1);
     placeGapX = spaceX;
     placeGapY = spaceY;
-    placeInsetX = insetIn + spaceX;
-    placeInsetY = insetIn + spaceY;
-    showInset = roundMm(insetIn);
+    placeInsetX = insetInX + spaceX;
+    placeInsetY = insetInY + spaceY;
+    showInsetX = roundMm(insetInX);
+    showInsetY = roundMm(insetInY);
     showGapX = roundMm(spaceX);
     showGapY = roundMm(spaceY);
   }
@@ -608,7 +731,7 @@ export function fillCirclesManualEven(
 
   return {
     objects,
-    insetMm: showInset,
+    ...insetResult(showInsetX, showInsetY),
     gapXMm: showGapX,
     gapYMm: showGapY,
   };
@@ -630,6 +753,16 @@ export function fillShapeWithSections(
   circlePrefer: CircleLayoutPrefer = 'gap',
 ): SectionFillResult {
   if (sectionShape === 'circle') {
+    if (layout.centerInset) {
+      return fillCirclesManualEven(
+        parent,
+        sectionMm.w,
+        layers,
+        layout,
+        'gap',
+        preset,
+      );
+    }
     return evenPack
       ? fillCirclesEvenly(parent, sectionMm.w, layers, preset)
       : fillCirclesManualEven(
@@ -642,10 +775,15 @@ export function fillShapeWithSections(
         );
   }
 
+  if (layout.centerInset) {
+    return fillRectsCentered(parent, sectionMm, layers, preset, layout);
+  }
+
   const { gapX, gapY } = layoutGaps(layout);
+  const { insetX, insetY } = layoutInsets(layout);
   const empty: SectionFillResult = {
     objects: [],
-    insetMm: Math.max(0, layout.insetMm ?? 0),
+    ...insetResult(insetX, insetY),
     gapXMm: gapX,
     gapYMm: gapY,
   };
@@ -657,22 +795,21 @@ export function fillShapeWithSections(
   const parentMm = parentSizeMm(parent, layers, bounds);
   const sectionW = Math.max(0.1, sectionMm.w);
   const sectionH = Math.max(0.1, sectionMm.h);
-  const inset = Math.max(0, layout.insetMm ?? 0);
   const mppX = parentMm.w / bounds.w;
   const mppY = parentMm.h / bounds.h;
   const presetKey = preset ?? sectionPresetKey(sectionW, sectionH, 'rect');
 
-  const maxX = parentMm.w - inset;
-  const maxY = parentMm.h - inset;
-  if (maxX - inset < 0.1 || maxY - inset < 0.1) return empty;
+  const maxX = parentMm.w - insetX;
+  const maxY = parentMm.h - insetY;
+  if (maxX - insetX < 0.1 || maxY - insetY < 0.1) return empty;
 
   const cells: CanvasObject[] = [];
-  let yMm = inset;
+  let yMm = insetY;
   while (yMm < maxY - 1e-6) {
     const cellHmm = Math.min(sectionH, maxY - yMm);
     if (cellHmm < 0.1) break;
 
-    let xMm = inset;
+    let xMm = insetX;
     while (xMm < maxX - 1e-6) {
       const cellWmm = Math.min(sectionW, maxX - xMm);
       if (cellWmm < 0.1) break;
@@ -709,7 +846,7 @@ export function fillShapeWithSections(
     yMm += sectionH + gapY;
   }
 
-  return { objects: cells, insetMm: inset, gapXMm: gapX, gapYMm: gapY };
+  return { objects: cells, ...insetResult(insetX, insetY), gapXMm: gapX, gapYMm: gapY };
 }
 
 export function parseSectionPreset(

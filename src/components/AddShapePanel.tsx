@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Circle, Hexagon, Minus, Square, Triangle, ArrowUpRight } from 'lucide-react';
+import {
+  AlignHorizontalSpaceAround,
+  Circle,
+  Hexagon,
+  Minus,
+  Square,
+  Triangle,
+  ArrowUpRight,
+} from 'lucide-react';
 import { useCanvas } from '../store/CanvasContext';
 import type { CanvasObject, Tool } from '../types';
 import { getObjectBounds } from '../utils/draw';
@@ -62,7 +70,9 @@ export function AddShapePanel() {
     tool,
     polygonSides,
     layers,
-    sectionInsetMm,
+    sectionInsetXMm,
+    sectionInsetYMm,
+    sectionCenterInset,
     sectionGapXMm,
     sectionGapYMm,
   } = state;
@@ -389,9 +399,11 @@ export function AddShapePanel() {
   };
 
   const updateSectionLayout = (patch: {
-    insetMm?: number;
+    insetXMm?: number;
+    insetYMm?: number;
     gapXMm?: number;
     gapYMm?: number;
+    centerInset?: boolean;
     circlePrefer?: CircleLayoutPrefer;
   }) => {
     const hasActiveSections =
@@ -399,14 +411,24 @@ export function AddShapePanel() {
       !!findActiveSectionPreset(activeLayer.objects, sectionParentIdForActive);
     dispatch({
       type: 'SET_SECTION_LAYOUT',
-      insetMm: patch.insetMm,
+      insetXMm: patch.insetXMm,
+      insetYMm: patch.insetYMm,
       gapXMm: patch.gapXMm,
       gapYMm: patch.gapYMm,
+      centerInset: patch.centerInset,
       circlePrefer: patch.circlePrefer,
       rebuildParentId:
         hasActiveSections && sectionParentIdForActive
           ? sectionParentIdForActive
           : undefined,
+    });
+  };
+
+  const centerSectionInset = () => {
+    if (!sectionTarget) return;
+    updateSectionLayout({
+      centerInset: true,
+      circlePrefer: 'gap',
     });
   };
 
@@ -741,24 +763,66 @@ export function AddShapePanel() {
           </button>
         </div>
 
-        <div className="field" style={{ marginTop: 10 }}>
-          <label>Отступ от края, мм</label>
-          <input
-            type="number"
-            min={0}
-            step={0.1}
-            value={sectionInsetMm}
-            disabled={!sectionTarget}
-            onChange={(e) => {
-              const n = Math.max(0, Number(e.target.value) || 0);
-              updateSectionLayout({
-                insetMm: n,
-                gapXMm: sectionGapXMm,
-                gapYMm: sectionGapYMm,
-                circlePrefer: 'inset',
-              });
-            }}
-          />
+        <div className="section-inset-fields">
+          <div className="field">
+            <label>Отступ право/лево, мм</label>
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              value={sectionInsetXMm}
+              disabled={!sectionTarget}
+              onChange={(e) => {
+                const n = Math.max(0, Number(e.target.value) || 0);
+                updateSectionLayout({
+                  insetXMm: n,
+                  insetYMm: sectionInsetYMm,
+                  gapXMm: sectionGapXMm,
+                  gapYMm: sectionGapYMm,
+                  centerInset: false,
+                  circlePrefer: 'inset',
+                });
+              }}
+            />
+          </div>
+          <div className="field">
+            <label>Отступ верх/низ, мм</label>
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              value={sectionInsetYMm}
+              disabled={!sectionTarget}
+              onChange={(e) => {
+                const n = Math.max(0, Number(e.target.value) || 0);
+                updateSectionLayout({
+                  insetXMm: sectionInsetXMm,
+                  insetYMm: n,
+                  gapXMm: sectionGapXMm,
+                  gapYMm: sectionGapYMm,
+                  centerInset: false,
+                  circlePrefer: 'inset',
+                });
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className={`secondary-btn section-center-btn ${sectionCenterInset ? 'active' : ''}`}
+            disabled={
+              !sectionTarget ||
+              !sectionParentIdForActive ||
+              !findActiveSectionPreset(
+                activeLayer.objects,
+                sectionParentIdForActive,
+              )
+            }
+            onClick={centerSectionInset}
+            title="Центровать отступ"
+            aria-label="Центровать отступ"
+          >
+            <AlignHorizontalSpaceAround size={16} />
+          </button>
         </div>
         <div className="field-row">
           <div className="field">
@@ -772,7 +836,6 @@ export function AddShapePanel() {
               onChange={(e) => {
                 const n = Math.max(0, Number(e.target.value) || 0);
                 updateSectionLayout({
-                  insetMm: sectionInsetMm,
                   gapXMm: n,
                   gapYMm: sectionGapYMm,
                   circlePrefer: 'gap',
@@ -791,7 +854,6 @@ export function AddShapePanel() {
               onChange={(e) => {
                 const n = Math.max(0, Number(e.target.value) || 0);
                 updateSectionLayout({
-                  insetMm: sectionInsetMm,
                   gapXMm: sectionGapXMm,
                   gapYMm: n,
                   circlePrefer: 'gap',
