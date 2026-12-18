@@ -68,7 +68,7 @@ export type CanvasObject =
       sizeMm?: SizeMm;
       /** Reference object for drawing scale (mm per px). */
       scaleRef?: boolean;
-      /** Inner fill section — no size label, counted by size type on canvas. */
+      /** Inner fill section. */
       section?: boolean;
       parentId?: string;
       /** Preset key that created this section, e.g. "1200x600". */
@@ -194,6 +194,8 @@ export interface AppState {
   sectionGapXMm: number;
   /** Vertical gap between neighboring sections, mm. */
   sectionGapYMm: number;
+  /** T-24 calculation and runner drawing start only after the subtitle click. */
+  suspensionCalcActive: boolean;
   settings: CanvasSettings;
   view: ViewState;
 }

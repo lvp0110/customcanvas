@@ -21,8 +21,6 @@ export type SuspensionCalc = {
   sectionAreaM2: number;
   /** Whole material panels from panel area, plus 5% waste, rounded up. */
   panelCount: number;
-  /** T-24 applies only when the material is laid without gaps and insets. */
-  t24: boolean;
   grid: {
     mainRunnerM: number;
     crossRunnerM: number;
@@ -49,7 +47,7 @@ function t24MaterialSizeMm(sizeMm: number): number {
 }
 
 /** Подсистема Т-24: материал без зазоров и без отступов. */
-function isT24MaterialLayout(layout: MaterialLayout): boolean {
+export function isT24MaterialLayout(layout: MaterialLayout): boolean {
   return (
     layout.sectionGapXMm <= 0 &&
     layout.sectionGapYMm <= 0 &&
@@ -61,7 +59,6 @@ function isT24MaterialLayout(layout: MaterialLayout): boolean {
 type RectMm = { x: number; y: number; w: number; h: number };
 type Interval = { a: number; b: number };
 type RunnerAxis = 'v' | 'h';
-type MainRun = { axis: RunnerAxis; posMm: number; startMm: number; endMm: number };
 type RunnerSegMm = { axis: RunnerAxis; posMm: number; aMm: number; bMm: number };
 
 export type RunnerLine = { x1: number; y1: number; x2: number; y2: number };
@@ -490,7 +487,6 @@ function measureSectionGridMm(
 ): {
   mainMm: number;
   crossMm: number;
-  mainRuns: MainRun[];
   mainSegs: RunnerSegMm[];
   crossSegs: RunnerSegMm[];
 } {
@@ -517,7 +513,7 @@ function measureSectionGridMm(
   const measure = (
     map: Map<number, Interval[]>,
     axis: 'v' | 'h',
-  ): { total: number; runs: MainRun[]; segs: RunnerSegMm[] } => {
+  ): { total: number; segs: RunnerSegMm[] } => {
     const entries = [...map.entries()]
       .map(([pos, intervals]) => ({ pos, intervals }))
       .sort((a, b) => a.pos - b.pos);
@@ -539,11 +535,9 @@ function measureSectionGridMm(
     }
 
     let total = 0;
-    const runs: MainRun[] = [];
     const segs: RunnerSegMm[] = [];
     for (const group of groups) {
       const pos = group.posSum / group.count;
-      const kept: Interval[] = [];
       for (const iv of unionIntervals(group.intervals)) {
         const clipped =
           axis === 'v'
@@ -557,20 +551,11 @@ function measureSectionGridMm(
           if (!pointInsideParent(parent, mid, frame, poly)) continue;
           if (pointOnParentBoundary(parent, mid, frame, poly)) continue;
           total += part.b - part.a;
-          kept.push(part);
           segs.push({ axis, posMm: pos, aMm: part.a, bMm: part.b });
         }
       }
-      if (kept.length) {
-        runs.push({
-          axis,
-          posMm: pos,
-          startMm: Math.min(...kept.map((p) => p.a)),
-          endMm: Math.max(...kept.map((p) => p.b)),
-        });
-      }
     }
-    return { total, runs, segs };
+    return { total, segs };
   };
 
   const verticalMeasure = measure(vertical, 'v');
@@ -580,10 +565,22 @@ function measureSectionGridMm(
   return {
     mainMm: main.total,
     crossMm: cross.total,
-    mainRuns: main.runs,
     mainSegs: main.segs,
     crossSegs: cross.segs,
   };
+}
+
+function hangerPointsOnSeg(
+  seg: RunnerSegMm,
+  frame: ReturnType<typeof parentFrame>,
+): Point[] {
+  const length = seg.bMm - seg.aMm;
+  return hangerOffsetsMm(length).map((offset) => {
+    const along = seg.aMm + offset;
+    return seg.axis === 'v'
+      ? mmPointToCanvas(seg.posMm, along, frame)
+      : mmPointToCanvas(along, seg.posMm, frame);
+  });
 }
 
 function hangerOffsetsMm(lengthMm: number): number[] {
@@ -672,19 +669,11 @@ export function collectT24Overlay(
   const cross: RunnerLine[] = [];
   const hangers: Point[] = [];
   for (const { measured, frame } of measureT24Grids(layers, layout)) {
-    for (const seg of measured.mainSegs) main.push(runnerSegToCanvas(seg, frame));
-    for (const seg of measured.crossSegs) cross.push(runnerSegToCanvas(seg, frame));
-    for (const run of measured.mainRuns) {
-      const length = run.endMm - run.startMm;
-      for (const offset of hangerOffsetsMm(length)) {
-        const along = run.startMm + offset;
-        hangers.push(
-          run.axis === 'v'
-            ? mmPointToCanvas(run.posMm, along, frame)
-            : mmPointToCanvas(along, run.posMm, frame),
-        );
-      }
+    for (const seg of measured.mainSegs) {
+      main.push(runnerSegToCanvas(seg, frame));
+      hangers.push(...hangerPointsOnSeg(seg, frame));
     }
+    for (const seg of measured.crossSegs) cross.push(runnerSegToCanvas(seg, frame));
   }
   return { main, cross, hangers };
 }
@@ -793,17 +782,15 @@ export function calcSuspensionSystem(
   layers: Layer[],
   layout: MaterialLayout,
 ): SuspensionCalc {
-  const t24 = isT24MaterialLayout(layout);
   const figures = sumFigurePlan(layers);
 
-  if (!t24) {
+  if (!isT24MaterialLayout(layout)) {
     return {
       figureCount: figures.figureCount,
       sections: [],
       sectionCount: 0,
       sectionAreaM2: 0,
       panelCount: 0,
-      t24,
       grid:
         figures.figureCount > 0
           ? {
@@ -822,8 +809,8 @@ export function calcSuspensionSystem(
   for (const { measured } of measureT24Grids(layers, layout)) {
     mainMm += measured.mainMm;
     crossMm += measured.crossMm;
-    for (const run of measured.mainRuns) {
-      hangerCount += hangerOffsetsMm(run.endMm - run.startMm).length;
+    for (const seg of measured.mainSegs) {
+      hangerCount += hangerOffsetsMm(seg.bMm - seg.aMm).length;
     }
   }
 
@@ -834,7 +821,6 @@ export function calcSuspensionSystem(
     sectionCount: material.sectionCount,
     sectionAreaM2: material.sectionAreaM2,
     panelCount: material.panelCount,
-    t24,
     grid:
       figures.figureCount > 0
         ? {

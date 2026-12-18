@@ -40,6 +40,7 @@ import {
   type CircleLayoutPrefer,
   type SectionShape,
 } from '../utils/shapes';
+import { isT24MaterialLayout } from '../utils/suspension';
 import { getStoredTheme, remapThemeInkOnLayers, THEME_CANVAS } from '../utils/theme';
 
 const MAX_HISTORY = 50;
@@ -84,6 +85,7 @@ function createInitialState(): AppState {
     sectionSizeFloorYMm: 0,
     sectionGapXMm: 0,
     sectionGapYMm: 0,
+    suspensionCalcActive: false,
     settings: {
       width: 1280,
       height: 720,
@@ -126,6 +128,7 @@ type Action =
       /** For circles: which field the user edited (even re-pack). */
       circlePrefer?: CircleLayoutPrefer;
     }
+  | { type: 'TOGGLE_SUSPENSION_CALC' }
   | { type: 'SET_STROKE'; patch: Partial<StrokeStyle> }
   | { type: 'SET_SETTINGS'; patch: Partial<CanvasSettings> }
   | { type: 'SET_VIEW'; patch: Partial<ViewState> }
@@ -192,14 +195,20 @@ function rebuildSectionsForParent(
   gapYMm: number,
   centerInset: boolean,
   centerSize: boolean,
-): { layers: Layer[]; insetXMm: number; insetYMm: number } {
+): {
+  layers: Layer[];
+  insetXMm: number;
+  insetYMm: number;
+  gapXMm: number;
+  gapYMm: number;
+} {
   const layer = layers.find((l) => l.objects.some((o) => o.id === parentId));
-  if (!layer) return { layers, insetXMm, insetYMm };
+  if (!layer) return { layers, insetXMm, insetYMm, gapXMm, gapYMm };
   const parent = layer.objects.find((o) => o.id === parentId);
   const preset = findActiveSectionPreset(layer.objects, parentId);
   const sectionMm = preset ? parseSectionPreset(preset) : null;
   if (!parent || !canFillWithSections(parent) || !preset || !sectionMm) {
-    return { layers, insetXMm, insetYMm };
+    return { layers, insetXMm, insetYMm, gapXMm, gapYMm };
   }
   const withoutOld = layer.objects.filter((o) => !isSectionOfParent(o, parentId));
   const layersForFill = layers.map((l) =>
@@ -215,19 +224,77 @@ function rebuildSectionsForParent(
     false,
     'gap',
   );
-  if (!filled.objects.length) return { layers, insetXMm, insetYMm };
+  if (!filled.objects.length) {
+    return { layers, insetXMm, insetYMm, gapXMm, gapYMm };
+  }
+  const circle = sectionMm.shape === 'circle';
   return {
     layers: layers.map((l) =>
       l.id === layer.id
         ? { ...l, objects: [...withoutOld, ...filled.objects] }
         : l,
     ),
-    insetXMm: centerInset ? filled.insetXMm : insetXMm,
-    insetYMm: centerInset ? filled.insetYMm : insetYMm,
+    insetXMm: circle || centerInset ? filled.insetXMm : insetXMm,
+    insetYMm: circle || centerInset ? filled.insetYMm : insetYMm,
+    gapXMm: circle ? filled.gapXMm : gapXMm,
+    gapYMm: circle ? filled.gapYMm : gapYMm,
   };
 }
 
+function layerHasSections(objects: CanvasObject[]): boolean {
+  return objects.some(
+    (obj) => (obj.type === 'rect' || obj.type === 'ellipse') && obj.section,
+  );
+}
+
+function clearedSectionLayout(): Pick<
+  AppState,
+  | 'sectionInsetXMm'
+  | 'sectionInsetYMm'
+  | 'sectionInsetFloorXMm'
+  | 'sectionInsetFloorYMm'
+  | 'sectionSizeFloorXMm'
+  | 'sectionSizeFloorYMm'
+  | 'sectionCenterInset'
+  | 'sectionCenterSize'
+  | 'sectionGapXMm'
+  | 'sectionGapYMm'
+> {
+  return {
+    sectionInsetXMm: 0,
+    sectionInsetYMm: 0,
+    sectionInsetFloorXMm: 0,
+    sectionInsetFloorYMm: 0,
+    sectionSizeFloorXMm: 0,
+    sectionSizeFloorYMm: 0,
+    sectionCenterInset: false,
+    sectionCenterSize: false,
+    sectionGapXMm: 0,
+    sectionGapYMm: 0,
+  };
+}
+
+function layoutAllowsT24(state: AppState): boolean {
+  return isT24MaterialLayout({
+    sectionGapXMm: state.sectionGapXMm,
+    sectionGapYMm: state.sectionGapYMm,
+    sectionInsetXMm: state.sectionInsetXMm,
+    sectionInsetYMm: state.sectionInsetYMm,
+  });
+}
+
 function reducer(state: StoreState, action: Action): StoreState {
+  const next = reduceCanvas(state, action);
+  if (!next.present.suspensionCalcActive || layoutAllowsT24(next.present)) {
+    return next;
+  }
+  return {
+    ...next,
+    present: { ...next.present, suspensionCalcActive: false },
+  };
+}
+
+function reduceCanvas(state: StoreState, action: Action): StoreState {
   const { present } = state;
 
   switch (action.type) {
@@ -391,6 +458,20 @@ function reducer(state: StoreState, action: Action): StoreState {
 
       return { ...state, present: nextPresent };
     }
+    case 'TOGGLE_SUSPENSION_CALC':
+      if (!layoutAllowsT24(present)) {
+        return {
+          ...state,
+          present: { ...present, suspensionCalcActive: false },
+        };
+      }
+      return {
+        ...state,
+        present: {
+          ...present,
+          suspensionCalcActive: !present.suspensionCalcActive,
+        },
+      };
     case 'SET_STROKE':
       return {
         ...state,
@@ -462,9 +543,20 @@ function reducer(state: StoreState, action: Action): StoreState {
           ...layer,
           objects: nextObjects,
         }));
+        const layoutReset = !layerHasSections(nextObjects)
+          ? sectionShape === 'circle'
+            ? clearedSectionLayout()
+            : present.sectionCenterInset
+              ? {
+                  sectionInsetXMm: present.sectionInsetFloorXMm,
+                  sectionInsetYMm: present.sectionInsetFloorYMm,
+                  sectionCenterInset: false,
+                }
+              : {}
+          : {};
         return withHistory(
           state,
-          { ...next, selectedIds: [parentId], tool: 'select' },
+          { ...next, ...layoutReset, selectedIds: [parentId], tool: 'select' },
           true,
         );
       }
@@ -704,6 +796,8 @@ function reducer(state: StoreState, action: Action): StoreState {
             layers: rebuilt.layers,
             sectionInsetXMm: rebuilt.insetXMm,
             sectionInsetYMm: rebuilt.insetYMm,
+            sectionGapXMm: rebuilt.gapXMm,
+            sectionGapYMm: rebuilt.gapYMm,
           },
           true,
         );
@@ -755,6 +849,8 @@ function reducer(state: StoreState, action: Action): StoreState {
           layers: rebuilt.layers,
           sectionInsetXMm: rebuilt.insetXMm,
           sectionInsetYMm: rebuilt.insetYMm,
+          sectionGapXMm: rebuilt.gapXMm,
+          sectionGapYMm: rebuilt.gapYMm,
         },
         true,
       );
@@ -831,7 +927,11 @@ function reducer(state: StoreState, action: Action): StoreState {
     }
     case 'CLEAR_ACTIVE_LAYER': {
       const next = updateActiveLayer(present, (layer) => ({ ...layer, objects: [] }));
-      return withHistory(state, { ...next, selectedIds: [] }, true);
+      return withHistory(
+        state,
+        { ...next, ...clearedSectionLayout(), selectedIds: [] },
+        true,
+      );
     }
     case 'REMAP_THEME_COLORS': {
       const layers = remapThemeInkOnLayers(

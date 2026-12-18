@@ -34,18 +34,14 @@ export const SECTION_FILL: FillStyle = {
 export type DrawShapeKind = 'rect' | 'ellipse' | 'triangle' | 'polygon';
 
 export type SectionLayout = {
-  /** @deprecated Use insetXMm / insetYMm. */
-  insetMm?: number;
-  /** Left and right inset, mm. Falls back to insetMm. */
+  /** Left and right inset, mm. */
   insetXMm?: number;
-  /** Top and bottom inset, mm. Falls back to insetMm. */
+  /** Top and bottom inset, mm. */
   insetYMm?: number;
-  /** Horizontal gap between sections, mm. Falls back to gapMm. */
+  /** Horizontal gap between sections, mm. */
   gapXMm?: number;
-  /** Vertical gap between sections, mm. Falls back to gapMm. */
+  /** Vertical gap between sections, mm. */
   gapYMm?: number;
-  /** @deprecated Use gapXMm / gapYMm. */
-  gapMm?: number;
   /** Center sections by gaps and insets. Works for every section type. */
   centerInset?: boolean;
   /** Rectangle-only: recalculate right/bottom remainder and spread it evenly. */
@@ -379,7 +375,6 @@ export function isSectionOfParent(obj: CanvasObject, parentId: string): boolean 
 export type SectionFillResult = {
   objects: CanvasObject[];
   /** Values to show in inset/gap fields (mm). */
-  insetMm: number;
   insetXMm: number;
   insetYMm: number;
   gapXMm: number;
@@ -387,31 +382,26 @@ export type SectionFillResult = {
 };
 
 function layoutGaps(layout: SectionLayout): { gapX: number; gapY: number } {
-  const legacy = Math.max(0, layout.gapMm ?? 0);
   return {
-    gapX: Math.max(0, layout.gapXMm ?? legacy),
-    gapY: Math.max(0, layout.gapYMm ?? legacy),
+    gapX: Math.max(0, layout.gapXMm ?? 0),
+    gapY: Math.max(0, layout.gapYMm ?? 0),
   };
 }
 
 function layoutInsets(layout: SectionLayout): { insetX: number; insetY: number } {
-  const legacy = Math.max(0, layout.insetMm ?? 0);
   return {
-    insetX: Math.max(0, layout.insetXMm ?? legacy),
-    insetY: Math.max(0, layout.insetYMm ?? legacy),
+    insetX: Math.max(0, layout.insetXMm ?? 0),
+    insetY: Math.max(0, layout.insetYMm ?? 0),
   };
 }
 
 function insetResult(insetX: number, insetY: number): Pick<
   SectionFillResult,
-  'insetMm' | 'insetXMm' | 'insetYMm'
+  'insetXMm' | 'insetYMm'
 > {
-  const insetXMm = roundMm(insetX);
-  const insetYMm = roundMm(insetY);
   return {
-    insetXMm,
-    insetYMm,
-    insetMm: roundMm((insetXMm + insetYMm) / 2),
+    insetXMm: roundMm(insetX),
+    insetYMm: roundMm(insetY),
   };
 }
 

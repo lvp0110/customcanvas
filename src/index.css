@@ -298,11 +298,14 @@ button {
 
 .panel-title {
   margin: 0 0 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--accent-soft);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--accent);
 }
 
 .panel-lead {
@@ -314,7 +317,8 @@ button {
 
 .panel-title-hint {
   position: relative;
-  display: inline-block;
+  display: block;
+  width: 100%;
   max-width: 100%;
   margin-bottom: 12px;
 }
@@ -411,6 +415,11 @@ button {
 
 .calc-subtitle[aria-expanded='false'] {
   margin-bottom: 0;
+}
+
+.calc-subtitle:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .calc-subtitle-chevron {

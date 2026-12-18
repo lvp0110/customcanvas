@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useCanvas } from '../store/CanvasContext';
-import { calcSuspensionSystem } from '../utils/suspension';
+import { calcSuspensionSystem, isT24MaterialLayout } from '../utils/suspension';
 import { formatAreaM2 } from '../utils/units';
 
 function formatLinearM(meters: number): string {
@@ -8,33 +8,36 @@ function formatLinearM(meters: number): string {
 }
 
 export function SuspensionCalcPanel() {
-  const { state } = useCanvas();
-  const [open, setOpen] = useState(true);
-  const calc = useMemo(
-    () =>
-      calcSuspensionSystem(state.layers, {
-        sectionGapXMm: state.sectionGapXMm,
-        sectionGapYMm: state.sectionGapYMm,
-        sectionInsetXMm: state.sectionInsetXMm,
-        sectionInsetYMm: state.sectionInsetYMm,
-      }),
-    [
-      state.layers,
-      state.sectionGapXMm,
-      state.sectionGapYMm,
-      state.sectionInsetXMm,
-      state.sectionInsetYMm,
-    ],
-  );
-  const hasFigures = calc.figureCount > 0;
-  const reset = hasFigures && !calc.t24;
-  const sectionCount = reset ? 0 : calc.sectionCount;
-  const sectionAreaM2 = reset ? 0 : calc.sectionAreaM2;
-  const panelCount = reset ? 0 : calc.panelCount;
-  const sections = reset ? [] : calc.sections;
-  const grid = reset
-    ? { mainRunnerM: 0, crossRunnerM: 0, wallAngleM: 0, hangers: 0 }
-    : calc.grid;
+  const { state, dispatch } = useCanvas();
+  const layoutReady = isT24MaterialLayout({
+    sectionGapXMm: state.sectionGapXMm,
+    sectionGapYMm: state.sectionGapYMm,
+    sectionInsetXMm: state.sectionInsetXMm,
+    sectionInsetYMm: state.sectionInsetYMm,
+  });
+  const open = state.suspensionCalcActive && layoutReady;
+  const calc = useMemo(() => {
+    if (!open) return null;
+    return calcSuspensionSystem(state.layers, {
+      sectionGapXMm: state.sectionGapXMm,
+      sectionGapYMm: state.sectionGapYMm,
+      sectionInsetXMm: state.sectionInsetXMm,
+      sectionInsetYMm: state.sectionInsetYMm,
+    });
+  }, [
+    open,
+    state.layers,
+    state.sectionGapXMm,
+    state.sectionGapYMm,
+    state.sectionInsetXMm,
+    state.sectionInsetYMm,
+  ]);
+  const hasFigures = (calc?.figureCount ?? 0) > 0;
+  const sectionCount = calc?.sectionCount ?? 0;
+  const sectionAreaM2 = calc?.sectionAreaM2 ?? 0;
+  const panelCount = calc?.panelCount ?? 0;
+  const sections = calc?.sections ?? [];
+  const grid = calc?.grid ?? null;
 
   return (
     <section className="panel suspension-calc-panel">
@@ -44,17 +47,19 @@ export function SuspensionCalcPanel() {
         type="button"
         className="calc-subtitle"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        disabled={!layoutReady}
+        onClick={() => dispatch({ type: 'TOGGLE_SUSPENSION_CALC' })}
       >
-        <span>Подсистема Т-24</span>
+        <span>Подсистема Т-24 SOUNDBOARD</span>
         <span className="calc-subtitle-chevron" aria-hidden="true" />
       </button>
 
       {open &&
+        calc &&
         (!hasFigures ? (
           <p className="panel-hint">
-            Нарисуйте фигуру — расчёт подвесной системы появится по её площади и
-            периметру
+            Нарисуйте фигуру и заполните её секциями — расчёт подвесной системы
+            появится здесь
           </p>
         ) : (
           <>
@@ -77,7 +82,7 @@ export function SuspensionCalcPanel() {
               </ul>
             )}
 
-            {grid && (sectionCount > 0 || reset) && (
+            {grid && sectionCount > 0 && (
               <div className="calc-list calc-list-result">
                 <div className="calc-row">
                   <span>Панели</span>
@@ -102,16 +107,9 @@ export function SuspensionCalcPanel() {
               </div>
             )}
 
-            {calc.sectionCount === 0 && calc.t24 && (
+            {calc.sectionCount === 0 && (
               <p className="calc-note">
                 Заполните фигуру секциями — количество панелей попадёт в расчёт
-              </p>
-            )}
-
-            {reset && (
-              <p className="calc-note">
-                Подсистема Т-24 считается для материала без зазоров и отступов. Для
-                материала с зазором расчёт будет добавлен позже.
               </p>
             )}
           </>
