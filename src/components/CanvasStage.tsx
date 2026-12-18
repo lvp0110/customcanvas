@@ -26,6 +26,7 @@ import { uid } from '../utils/id';
 import { lengthPxToMmScaled, pxSizeToMmCalibrated } from '../utils/layout';
 import {
   collectFigurePlanMetrics,
+  collectSoloFasteners,
   collectT24Overlay,
   isT24MaterialLayout,
 } from '../utils/suspension';
@@ -228,6 +229,9 @@ export function CanvasStage() {
       drawRunnerLines(ctx, overlay.main, overlay.cross);
       drawHangerPoints(ctx, overlay.hangers);
     }
+    if (state.soloCalcActive) {
+      drawHangerPoints(ctx, collectSoloFasteners(layers));
+    }
     drawFigurePlanMetrics(ctx, collectFigurePlanMetrics(layers), settings.width);
 
     if (selectedIds.length) {
@@ -264,6 +268,7 @@ export function CanvasStage() {
     state.sectionInsetXMm,
     state.sectionInsetYMm,
     state.suspensionCalcActive,
+    state.soloCalcActive,
     darkCanvas,
     view.zoom,
   ]);

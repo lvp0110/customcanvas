@@ -196,6 +196,8 @@ export interface AppState {
   sectionGapYMm: number;
   /** T-24 calculation and runner drawing start only after the subtitle click. */
   suspensionCalcActive: boolean;
+  /** SOLO calculation starts only after the subtitle click. */
+  soloCalcActive: boolean;
   settings: CanvasSettings;
   view: ViewState;
 }

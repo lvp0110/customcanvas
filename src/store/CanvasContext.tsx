@@ -86,6 +86,7 @@ function createInitialState(): AppState {
     sectionGapXMm: 0,
     sectionGapYMm: 0,
     suspensionCalcActive: false,
+    soloCalcActive: false,
     settings: {
       width: 1280,
       height: 720,
@@ -129,6 +130,7 @@ type Action =
       circlePrefer?: CircleLayoutPrefer;
     }
   | { type: 'TOGGLE_SUSPENSION_CALC' }
+  | { type: 'TOGGLE_SOLO_CALC' }
   | { type: 'SET_STROKE'; patch: Partial<StrokeStyle> }
   | { type: 'SET_SETTINGS'; patch: Partial<CanvasSettings> }
   | { type: 'SET_VIEW'; patch: Partial<ViewState> }
@@ -470,8 +472,24 @@ function reduceCanvas(state: StoreState, action: Action): StoreState {
         present: {
           ...present,
           suspensionCalcActive: !present.suspensionCalcActive,
+          soloCalcActive: present.suspensionCalcActive
+            ? present.soloCalcActive
+            : false,
         },
       };
+    case 'TOGGLE_SOLO_CALC': {
+      const soloCalcActive = !present.soloCalcActive;
+      return {
+        ...state,
+        present: {
+          ...present,
+          soloCalcActive,
+          suspensionCalcActive: soloCalcActive
+            ? false
+            : present.suspensionCalcActive,
+        },
+      };
+    }
     case 'SET_STROKE':
       return {
         ...state,

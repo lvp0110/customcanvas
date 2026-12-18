@@ -1,6 +1,10 @@
 import { useMemo } from 'react';
 import { useCanvas } from '../store/CanvasContext';
-import { calcSuspensionSystem, isT24MaterialLayout } from '../utils/suspension';
+import {
+  calcSoloPanels,
+  calcSuspensionSystem,
+  isT24MaterialLayout,
+} from '../utils/suspension';
 import { formatAreaM2 } from '../utils/units';
 
 function formatLinearM(meters: number): string {
@@ -16,6 +20,7 @@ export function SuspensionCalcPanel() {
     sectionInsetYMm: state.sectionInsetYMm,
   });
   const open = state.suspensionCalcActive && layoutReady;
+  const soloOpen = state.soloCalcActive;
   const calc = useMemo(() => {
     if (!open) return null;
     return calcSuspensionSystem(state.layers, {
@@ -32,12 +37,21 @@ export function SuspensionCalcPanel() {
     state.sectionInsetXMm,
     state.sectionInsetYMm,
   ]);
+  const soloCalc = useMemo(() => {
+    if (!soloOpen) return null;
+    return calcSoloPanels(state.layers);
+  }, [soloOpen, state.layers]);
   const hasFigures = (calc?.figureCount ?? 0) > 0;
   const sectionCount = calc?.sectionCount ?? 0;
   const sectionAreaM2 = calc?.sectionAreaM2 ?? 0;
   const panelCount = calc?.panelCount ?? 0;
   const sections = calc?.sections ?? [];
   const grid = calc?.grid ?? null;
+  const soloHasFigures = (soloCalc?.figureCount ?? 0) > 0;
+  const soloSectionCount = soloCalc?.sectionCount ?? 0;
+  const soloPanelCount = soloCalc?.panelCount ?? 0;
+  const soloFastenerCount = soloCalc?.fastenerCount ?? 0;
+  const soloSections = soloCalc?.sections ?? [];
 
   return (
     <section className="panel suspension-calc-panel">
@@ -113,6 +127,49 @@ export function SuspensionCalcPanel() {
               </p>
             )}
           </>
+        ))}
+
+      <button
+        type="button"
+        className="calc-subtitle calc-subtitle-next"
+        aria-expanded={soloOpen}
+        onClick={() => dispatch({ type: 'TOGGLE_SOLO_CALC' })}
+      >
+        <span>SOLO</span>
+        <span className="calc-subtitle-chevron" aria-hidden="true" />
+      </button>
+
+      {soloOpen &&
+        soloCalc &&
+        (!soloHasFigures ? (
+          <p className="panel-hint">
+            Нарисуйте фигуру и заполните её секциями — расчёт подвесной системы
+            появится здесь
+          </p>
+        ) : soloSectionCount > 0 ? (
+          <>
+            <ul className="calc-section-list">
+              {soloSections.map((s) => (
+                <li key={s.label}>
+                  {s.circle ? s.label : s.label.replace('×', ' × ')} — {s.count} шт
+                </li>
+              ))}
+            </ul>
+            <div className="calc-list calc-list-result">
+              <div className="calc-row">
+                <span>Панели</span>
+                <strong>{soloPanelCount} шт</strong>
+              </div>
+              <div className="calc-row">
+                <span>Крепеж для монтажа</span>
+                <strong>{soloFastenerCount} шт</strong>
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="calc-note">
+            Заполните фигуру секциями — количество панелей попадёт в расчёт
+          </p>
         ))}
     </section>
   );

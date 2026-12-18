@@ -417,6 +417,10 @@ button {
   margin-bottom: 0;
 }
 
+.calc-subtitle-next {
+  margin-top: 10px;
+}
+
 .calc-subtitle:disabled {
   opacity: 0.45;
   cursor: default;

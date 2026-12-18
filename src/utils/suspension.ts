@@ -697,7 +697,10 @@ function panelAreaMm2(w: number, h: number, circle: boolean): number {
 }
 
 /** Section totals and whole panels from the laid material, in one pass. */
-function collectMaterial(layers: Layer[]): {
+function collectMaterial(
+  layers: Layer[],
+  deductT24: boolean,
+): {
   sections: SuspensionSectionLine[];
   sectionCount: number;
   sectionAreaM2: number;
@@ -733,10 +736,10 @@ function collectMaterial(layers: Layer[]): {
       const parsed = obj.sectionPreset ? parseSectionPreset(obj.sectionPreset) : null;
       const rawW = parsed?.w ?? laidW;
       const rawH = circle ? rawW : (parsed?.h ?? laidH);
-      const pieceW = t24MaterialSizeMm(laidW);
-      const pieceH = circle ? pieceW : t24MaterialSizeMm(laidH);
-      const nomW = t24MaterialSizeMm(rawW);
-      const nomH = circle ? nomW : t24MaterialSizeMm(rawH);
+      const pieceW = deductT24 ? t24MaterialSizeMm(laidW) : laidW;
+      const pieceH = circle ? pieceW : deductT24 ? t24MaterialSizeMm(laidH) : laidH;
+      const nomW = deductT24 ? t24MaterialSizeMm(rawW) : rawW;
+      const nomH = circle ? nomW : deductT24 ? t24MaterialSizeMm(rawH) : rawH;
       const panelKey = obj.sectionPreset ?? (circle ? `d${rawW}` : `${rawW}x${rawH}`);
       const panel = byPanel.get(panelKey);
       const areaMm2 = panelAreaMm2(pieceW, pieceH, circle);
@@ -753,8 +756,8 @@ function collectMaterial(layers: Layer[]): {
   const sections = [...bySize.values()]
     .sort((a, b) => b.count - a.count || b.w * b.h - a.w * a.h)
     .map((c) => {
-      const w = t24MaterialSizeMm(c.w);
-      const h = c.circle ? w : t24MaterialSizeMm(c.h);
+      const w = deductT24 ? t24MaterialSizeMm(c.w) : c.w;
+      const h = c.circle ? w : deductT24 ? t24MaterialSizeMm(c.h) : c.h;
       return {
         label: c.circle ? `Ø${w}` : `${w}×${h}`,
         count: c.count,
@@ -814,7 +817,7 @@ export function calcSuspensionSystem(
     }
   }
 
-  const material = collectMaterial(layers);
+  const material = collectMaterial(layers, true);
   return {
     figureCount: figures.figureCount,
     sections: material.sections,
@@ -830,5 +833,113 @@ export function calcSuspensionSystem(
             hangers: hangerCount,
           }
         : null,
+  };
+}
+
+export type SoloCalc = {
+  figureCount: number;
+  sections: SuspensionSectionLine[];
+  sectionCount: number;
+  /** Whole material panels from laid section area, plus 5% waste, rounded up. */
+  panelCount: number;
+  /** Mounting fasteners, summed over every laid section. */
+  fastenerCount: number;
+};
+
+const SOLO_CIRCLE_RING = 0.5;
+
+function nearPanelSize(value: number, target: number): boolean {
+  return Math.abs(value - target) <= SIZE_EPS_MM;
+}
+
+function soloPanelSize(
+  obj: Extract<CanvasObject, { type: 'rect' | 'ellipse' }>,
+): { w: number; h: number; circle: boolean } {
+  const circle = obj.type === 'ellipse';
+  const parsed = obj.sectionPreset ? parseSectionPreset(obj.sectionPreset) : null;
+  const w = parsed?.w ?? obj.sizeMm?.w ?? 0;
+  const h = circle ? w : (parsed?.h ?? obj.sizeMm?.h ?? 0);
+  return { w, h, circle };
+}
+
+/** Fasteners per panel: 1200×600 → 6, 600×600 → 4, Ø800 → 3, Ø1180 → 4. */
+function soloFastenerCount(
+  obj: Extract<CanvasObject, { type: 'rect' | 'ellipse' }>,
+): number {
+  const size = soloPanelSize(obj);
+  if (size.circle) {
+    if (nearPanelSize(size.w, 800)) return 3;
+    if (nearPanelSize(size.w, 1180)) return 4;
+    return size.w <= 800 ? 3 : 4;
+  }
+  const long = Math.max(size.w, size.h);
+  const short = Math.min(size.w, size.h);
+  if (nearPanelSize(long, 1200) && nearPanelSize(short, 600)) return 6;
+  if (nearPanelSize(size.w, 600) && nearPanelSize(size.h, 600)) return 4;
+  return long > 600 ? 6 : 4;
+}
+
+function soloFastenerPoints(
+  obj: Extract<CanvasObject, { type: 'rect' | 'ellipse' }>,
+): Point[] {
+  const count = soloFastenerCount(obj);
+  if (count <= 0 || obj.w <= 0 || obj.h <= 0) return [];
+
+  if (obj.type === 'ellipse') {
+    const cx = obj.x + obj.w / 2;
+    const cy = obj.y + obj.h / 2;
+    const rx = (obj.w / 2) * SOLO_CIRCLE_RING;
+    const ry = (obj.h / 2) * SOLO_CIRCLE_RING;
+    return Array.from({ length: count }, (_, i) => {
+      const angle = -Math.PI / 2 + (i * 2 * Math.PI) / count;
+      return {
+        x: cx + Math.cos(angle) * rx,
+        y: cy + Math.sin(angle) * ry,
+      };
+    });
+  }
+
+  const cols = count === 6 ? (obj.w >= obj.h ? 3 : 2) : 2;
+  const rows = count / cols;
+  const points: Point[] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      points.push({
+        x: obj.x + ((col + 0.5) / cols) * obj.w,
+        y: obj.y + ((row + 0.5) / rows) * obj.h,
+      });
+    }
+  }
+  return points;
+}
+
+/** Evenly spaced SOLO fasteners on every laid section. */
+export function collectSoloFasteners(layers: Layer[]): Point[] {
+  const points: Point[] = [];
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    for (const obj of layer.objects) {
+      if (
+        (obj.type !== 'rect' && obj.type !== 'ellipse') ||
+        !obj.section
+      ) {
+        continue;
+      }
+      points.push(...soloFastenerPoints(obj));
+    }
+  }
+  return points;
+}
+
+/** SOLO panels use the laid section sizes and ignore gaps and insets. */
+export function calcSoloPanels(layers: Layer[]): SoloCalc {
+  const figures = sumFigurePlan(layers);
+  const material = collectMaterial(layers, false);
+  return {
+    figureCount: figures.figureCount,
+    sections: material.sections,
+    sectionCount: material.sectionCount,
+    panelCount: material.panelCount,
+    fastenerCount: collectSoloFasteners(layers).length,
   };
 }
