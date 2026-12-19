@@ -123,13 +123,7 @@ export function ScaleByLinePanel() {
 
   return (
     <section className="panel scale-line-panel">
-      <div className="panel-title-hint">
-        <h2 className="panel-title">Масштабирование плана</h2>
-        <p className="panel-lead panel-lead-tooltip">
-          Загрузите план, проведите линию по эталону, укажите реальный размер и
-          нажмите «Применить» — масштаб сохранится, ручки масштабирования исчезнут.
-        </p>
-      </div>
+      <h2 className="panel-title">Масштабирование плана</h2>
 
       <div className="scale-plan-actions">
         <button

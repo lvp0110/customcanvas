@@ -1,9 +1,9 @@
 import type { CanvasObject, FillStyle, Layer, Point, SizeMm, StrokeStyle } from '../types';
 import { getObjectBounds } from './draw';
 import { uid } from './id';
-import { pxSizeToMmCalibrated } from './layout';
+import { findDrawingMmPerPx, pxSizeToMmCalibrated } from './layout';
 import { getStoredTheme, THEME_CANVAS } from './theme';
-import { roundMm } from './units';
+import { PX_PER_MM, roundMm } from './units';
 
 export const SHAPE_STROKE: StrokeStyle = {
   color: '#000000',
@@ -180,7 +180,7 @@ function pointInPolygon(point: Point, points: Point[]): boolean {
   return inside;
 }
 
-function pointInsideShape(shape: CanvasObject, point: Point): boolean {
+export function pointInsideShape(shape: CanvasObject, point: Point): boolean {
   const b = getObjectBounds(shape);
   switch (shape.type) {
     case 'rect':
@@ -204,6 +204,125 @@ function pointInsideShape(shape: CanvasObject, point: Point): boolean {
     default:
       return false;
   }
+}
+
+function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
+  const orient = (p: Point, q: Point, r: Point) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const onSeg = (p: Point, q: Point, r: Point) =>
+    Math.min(p.x, r.x) - 1e-6 <= q.x &&
+    q.x <= Math.max(p.x, r.x) + 1e-6 &&
+    Math.min(p.y, r.y) - 1e-6 <= q.y &&
+    q.y <= Math.max(p.y, r.y) + 1e-6;
+  const o1 = orient(a, b, c);
+  const o2 = orient(a, b, d);
+  const o3 = orient(c, d, a);
+  const o4 = orient(c, d, b);
+  if (o1 * o2 < 0 && o3 * o4 < 0) return true;
+  if (Math.abs(o1) < 1e-6 && onSeg(a, c, b)) return true;
+  if (Math.abs(o2) < 1e-6 && onSeg(a, d, b)) return true;
+  if (Math.abs(o3) < 1e-6 && onSeg(c, a, d)) return true;
+  if (Math.abs(o4) < 1e-6 && onSeg(c, b, d)) return true;
+  return false;
+}
+
+function pointInRect(
+  point: Point,
+  rect: { x: number; y: number; w: number; h: number },
+): boolean {
+  return (
+    point.x >= rect.x - 1e-6 &&
+    point.x <= rect.x + rect.w + 1e-6 &&
+    point.y >= rect.y - 1e-6 &&
+    point.y <= rect.y + rect.h + 1e-6
+  );
+}
+
+function rectCorners(rect: { x: number; y: number; w: number; h: number }): Point[] {
+  return [
+    { x: rect.x, y: rect.y },
+    { x: rect.x + rect.w, y: rect.y },
+    { x: rect.x + rect.w, y: rect.y + rect.h },
+    { x: rect.x, y: rect.y + rect.h },
+  ];
+}
+
+function rectIntersectsShape(
+  shape: CanvasObject,
+  rect: { x: number; y: number; w: number; h: number },
+): boolean {
+  const corners = rectCorners(rect);
+  if (corners.some((corner) => pointInsideShape(shape, corner))) return true;
+
+  if (shape.type === 'polygon') {
+    if (shape.points.some((point) => pointInRect(point, rect))) return true;
+    const edges: [Point, Point][] = [
+      [corners[0], corners[1]],
+      [corners[1], corners[2]],
+      [corners[2], corners[3]],
+      [corners[3], corners[0]],
+    ];
+    for (let i = 0; i < shape.points.length; i++) {
+      const a = shape.points[i];
+      const b = shape.points[(i + 1) % shape.points.length];
+      if (edges.some(([c, d]) => segmentsIntersect(a, b, c, d))) return true;
+    }
+    return false;
+  }
+
+  if (shape.type === 'ellipse') {
+    const cx = shape.x + shape.w / 2;
+    const cy = shape.y + shape.h / 2;
+    if (pointInRect({ x: cx, y: cy }, rect)) return true;
+    const rx = Math.abs(shape.w / 2) || 1;
+    const ry = Math.abs(shape.h / 2) || 1;
+    const nearestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+    const nearestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+    const dx = (nearestX - cx) / rx;
+    const dy = (nearestY - cy) / ry;
+    return dx * dx + dy * dy <= 1;
+  }
+
+  return false;
+}
+
+function circleIntersectsShape(
+  shape: CanvasObject,
+  circle: { x: number; y: number; w: number; h: number },
+): boolean {
+  const cx = circle.x + circle.w / 2;
+  const cy = circle.y + circle.h / 2;
+  const radius = Math.max(Math.abs(circle.w), Math.abs(circle.h)) / 2;
+  if (pointInsideShape(shape, { x: cx, y: cy })) return true;
+
+  if (shape.type === 'polygon') {
+    if (shape.points.some((point) => Math.hypot(point.x - cx, point.y - cy) <= radius)) {
+      return true;
+    }
+    for (let i = 0; i < shape.points.length; i++) {
+      const a = shape.points[i];
+      const b = shape.points[(i + 1) % shape.points.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((cx - a.x) * dx + (cy - a.y) * dy) / len2));
+      const px = a.x + dx * t;
+      const py = a.y + dy * t;
+      if (Math.hypot(px - cx, py - cy) <= radius) return true;
+    }
+    return false;
+  }
+
+  return rectIntersectsShape(shape, circle);
+}
+
+/** One drawing scale for both axes, measured from the figure bounds. */
+function shapedParentMm(
+  bounds: { w: number; h: number },
+  layers: Layer[],
+): { w: number; h: number; mpp: number } {
+  const mpp = findDrawingMmPerPx(layers) ?? 1 / PX_PER_MM;
+  return { w: bounds.w * mpp, h: bounds.h * mpp, mpp };
 }
 
 export function canFillWithSections(obj: CanvasObject | null): boolean {
@@ -838,6 +957,230 @@ export function fillCirclesManualEven(
   };
 }
 
+function shapedRectSection(
+  parent: CanvasObject,
+  rect: { x: number; y: number; w: number; h: number },
+  sizeMm: { w: number; h: number },
+  presetKey: string,
+): CanvasObject {
+  return {
+    id: uid('rect'),
+    type: 'rect',
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    style: themeStroke(),
+    fill: { ...SECTION_FILL },
+    sizeMm: { w: roundMm(sizeMm.w), h: roundMm(sizeMm.h) },
+    section: true,
+    parentId: parent.id,
+    sectionPreset: presetKey,
+  };
+}
+
+function shapedCircleSection(
+  parent: CanvasObject,
+  circle: { x: number; y: number; w: number; h: number },
+  diameterMm: number,
+  presetKey: string,
+): CanvasObject {
+  return {
+    id: uid('ellipse'),
+    type: 'ellipse',
+    x: circle.x,
+    y: circle.y,
+    w: circle.w,
+    h: circle.h,
+    style: themeStroke(),
+    fill: { ...SECTION_FILL },
+    sizeMm: { w: roundMm(diameterMm), h: roundMm(diameterMm) },
+    section: true,
+    parentId: parent.id,
+    sectionPreset: presetKey,
+  };
+}
+
+/**
+ * Fill for polygons and ellipses.
+ * Uses one mm-per-px for both axes and keeps every section that touches the figure.
+ * Drawing clips those sections to the figure outline.
+ */
+function fillShapedFigureWithSections(
+  parent: CanvasObject,
+  sectionMm: { w: number; h: number },
+  layers: Layer[],
+  preset: string | undefined,
+  layout: SectionLayout,
+  sectionShape: SectionShape,
+  evenPack: boolean,
+  circlePrefer: CircleLayoutPrefer,
+): SectionFillResult {
+  const { gapX, gapY } = layoutGaps(layout);
+  const { insetX, insetY } = layoutInsets(layout);
+  const empty: SectionFillResult = {
+    objects: [],
+    ...insetResult(insetX, insetY),
+    gapXMm: gapX,
+    gapYMm: gapY,
+  };
+  if (!canFillWithSections(parent)) return empty;
+
+  const bounds = getObjectBounds(parent);
+  if (bounds.w < 1 || bounds.h < 1) return empty;
+  const parentMm = shapedParentMm(bounds, layers);
+
+  if (sectionShape === 'circle') {
+    const D = Math.max(0.1, sectionMm.w);
+    const presetKey = preset ?? sectionPresetKey(D, D, 'circle');
+    let placeInsetX = insetX;
+    let placeInsetY = insetY;
+    let placeGapX = gapX;
+    let placeGapY = gapY;
+    let nCols = 0;
+    let nRows = 0;
+    let showInsetX = insetX;
+    let showInsetY = insetY;
+    let showGapX = gapX;
+    let showGapY = gapY;
+
+    if (evenPack && !layout.centerInset) {
+      nCols = Math.floor(parentMm.w / D + 1e-9);
+      nRows = Math.floor(parentMm.h / D + 1e-9);
+      if (nCols < 1 || nRows < 1) return empty;
+      placeGapX = (parentMm.w - nCols * D) / (nCols + 1);
+      placeGapY = (parentMm.h - nRows * D) / (nRows + 1);
+      placeInsetX = placeGapX;
+      placeInsetY = placeGapY;
+      showInsetX = roundMm(placeInsetX);
+      showInsetY = roundMm(placeInsetY);
+      showGapX = roundMm(placeGapX);
+      showGapY = roundMm(placeGapY);
+    } else if (circlePrefer === 'inset' && !layout.centerInset) {
+      const availW = parentMm.w - 2 * insetX;
+      const availH = parentMm.h - 2 * insetY;
+      if (availW < D - 1e-6 || availH < D - 1e-6) return empty;
+      nCols = Math.floor(availW / D + 1e-9);
+      nRows = Math.floor(availH / D + 1e-9);
+      if (nCols < 1 || nRows < 1) return empty;
+      placeGapX = (availW - nCols * D) / (nCols + 1);
+      placeGapY = (availH - nRows * D) / (nRows + 1);
+      placeInsetX = insetX + placeGapX;
+      placeInsetY = insetY + placeGapY;
+    } else {
+      nCols = Math.floor((parentMm.w + gapX) / (D + gapX) + 1e-9);
+      nRows = Math.floor((parentMm.h + gapY) / (D + gapY) + 1e-9);
+      if (nCols < 1 || nRows < 1) return empty;
+      const blockW = nCols * D + (nCols - 1) * gapX;
+      const blockH = nRows * D + (nRows - 1) * gapY;
+      placeInsetX = (parentMm.w - blockW) / 2;
+      placeInsetY = (parentMm.h - blockH) / 2;
+      showInsetX = roundMm(placeInsetX);
+      showInsetY = roundMm(placeInsetY);
+    }
+
+    const objects: CanvasObject[] = [];
+    const sizePx = D / parentMm.mpp;
+    for (let row = 0; row < nRows; row++) {
+      for (let col = 0; col < nCols; col++) {
+        const xMm = placeInsetX + col * (D + placeGapX);
+        const yMm = placeInsetY + row * (D + placeGapY);
+        const circle = {
+          x: bounds.x + xMm / parentMm.mpp,
+          y: bounds.y + yMm / parentMm.mpp,
+          w: sizePx,
+          h: sizePx,
+        };
+        if (!circleIntersectsShape(parent, circle)) continue;
+        objects.push(shapedCircleSection(parent, circle, D, presetKey));
+      }
+    }
+    if (!objects.length) return empty;
+    return {
+      objects,
+      ...insetResult(showInsetX, showInsetY),
+      gapXMm: showGapX,
+      gapYMm: showGapY,
+    };
+  }
+
+  const sectionW = Math.max(0.1, sectionMm.w);
+  const sectionH = Math.max(0.1, sectionMm.h);
+  const presetKey = preset ?? sectionPresetKey(sectionW, sectionH, 'rect');
+  const objects: CanvasObject[] = [];
+
+  const pushCell = (xMm: number, yMm: number, wMm: number, hMm: number) => {
+    const rect = {
+      x: bounds.x + xMm / parentMm.mpp,
+      y: bounds.y + yMm / parentMm.mpp,
+      w: wMm / parentMm.mpp,
+      h: hMm / parentMm.mpp,
+    };
+    if (!rectIntersectsShape(parent, rect)) return;
+    objects.push(shapedRectSection(parent, rect, { w: wMm, h: hMm }, presetKey));
+  };
+
+  if (layout.centerSize) {
+    const widths = sizeCenteredAxis(parentMm.w - 2 * insetX, sectionW, gapX);
+    const heights = sizeCenteredAxis(parentMm.h - 2 * insetY, sectionH, gapY);
+    if (!widths.length || !heights.length) return empty;
+    let yMm = insetY;
+    for (const cellH of heights) {
+      let xMm = insetX;
+      for (const cellW of widths) {
+        pushCell(xMm, yMm, cellW, cellH);
+        xMm += cellW + gapX;
+      }
+      yMm += cellH + gapY;
+    }
+  } else if (layout.centerInset) {
+    const nCols = countFullSections(parentMm.w - 2 * insetX, sectionW, gapX);
+    const nRows = countFullSections(parentMm.h - 2 * insetY, sectionH, gapY);
+    if (nCols < 1 || nRows < 1) return empty;
+    const blockW = nCols * sectionW + (nCols - 1) * gapX;
+    const blockH = nRows * sectionH + (nRows - 1) * gapY;
+    const startX = (parentMm.w - blockW) / 2;
+    const startY = (parentMm.h - blockH) / 2;
+    for (let row = 0; row < nRows; row++) {
+      for (let col = 0; col < nCols; col++) {
+        pushCell(
+          startX + col * (sectionW + gapX),
+          startY + row * (sectionH + gapY),
+          sectionW,
+          sectionH,
+        );
+      }
+    }
+    if (!objects.length) return empty;
+    return {
+      objects,
+      ...insetResult(startX, startY),
+      gapXMm: gapX,
+      gapYMm: gapY,
+    };
+  } else {
+    const maxX = parentMm.w - insetX;
+    const maxY = parentMm.h - insetY;
+    if (maxX - insetX < 0.1 || maxY - insetY < 0.1) return empty;
+    let yMm = insetY;
+    while (yMm < maxY - 1e-6) {
+      const cellH = Math.min(sectionH, maxY - yMm);
+      if (cellH < 0.1) break;
+      let xMm = insetX;
+      while (xMm < maxX - 1e-6) {
+        const cellW = Math.min(sectionW, maxX - xMm);
+        if (cellW < 0.1) break;
+        pushCell(xMm, yMm, cellW, cellH);
+        xMm += sectionW + gapX;
+      }
+      yMm += sectionH + gapY;
+    }
+  }
+
+  if (!objects.length) return empty;
+  return { objects, ...insetResult(insetX, insetY), gapXMm: gapX, gapYMm: gapY };
+}
+
 /**
  * Tile rect sections with optional edge inset and inter-section gap (mm).
  * Edge cells shrink to the remaining space when needed.
@@ -853,6 +1196,21 @@ export function fillShapeWithSections(
   evenPack = true,
   circlePrefer: CircleLayoutPrefer = 'gap',
 ): SectionFillResult {
+  // Rectangles keep the existing grid. Polygons and ellipses use a separate
+  // fill: one scale for both axes, and every cell that touches the figure.
+  if (parent.type === 'polygon' || parent.type === 'ellipse') {
+    return fillShapedFigureWithSections(
+      parent,
+      sectionMm,
+      layers,
+      preset,
+      layout,
+      sectionShape,
+      evenPack,
+      circlePrefer,
+    );
+  }
+
   if (sectionShape === 'circle') {
     if (layout.centerInset) {
       return fillCirclesManualEven(

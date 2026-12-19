@@ -170,11 +170,51 @@ export function preloadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function clipToParent(ctx: CanvasRenderingContext2D, parent: CanvasObject) {
+  ctx.beginPath();
+  if (parent.type === 'polygon' && parent.points.length > 1) {
+    ctx.moveTo(parent.points[0].x, parent.points[0].y);
+    for (let i = 1; i < parent.points.length; i++) {
+      ctx.lineTo(parent.points[i].x, parent.points[i].y);
+    }
+    ctx.closePath();
+    ctx.clip();
+    return;
+  }
+  if (parent.type === 'ellipse') {
+    const cx = parent.x + parent.w / 2;
+    const cy = parent.y + parent.h / 2;
+    ctx.ellipse(
+      cx,
+      cy,
+      Math.abs(parent.w / 2) || 0.1,
+      Math.abs(parent.h / 2) || 0.1,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.clip();
+  }
+}
+
 export function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer) {
   if (!layer.visible) return;
   ctx.save();
   ctx.globalAlpha = layer.opacity;
+  const parents = new Map(layer.objects.map((obj) => [obj.id, obj]));
   for (const obj of layer.objects) {
+    const parentId =
+      (obj.type === 'rect' || obj.type === 'ellipse') && obj.section
+        ? obj.parentId
+        : undefined;
+    const parent = parentId ? parents.get(parentId) : undefined;
+    if (parent && (parent.type === 'polygon' || parent.type === 'ellipse')) {
+      ctx.save();
+      clipToParent(ctx, parent);
+      drawObject(ctx, obj);
+      ctx.restore();
+      continue;
+    }
     drawObject(ctx, obj);
   }
   ctx.restore();

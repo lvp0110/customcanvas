@@ -1,7 +1,12 @@
 import type { CanvasObject, Layer, Point } from '../types';
 import { getObjectBounds } from './draw';
 import { findDrawingMmPerPx, pxSizeToMmCalibrated } from './layout';
-import { canFillWithSections, isSectionOfParent, parseSectionPreset } from './shapes';
+import {
+  canFillWithSections,
+  isSectionOfParent,
+  parseSectionPreset,
+  pointInsideShape,
+} from './shapes';
 import { areaMmToM2, PX_PER_MM } from './units';
 
 /** Snap tolerance for section edges, mm. */
@@ -68,6 +73,18 @@ function isStandardT24Section(obj: CanvasObject): boolean {
   );
 }
 
+function sectionParent(
+  layers: Layer[],
+  parentId: string | undefined,
+): CanvasObject | null {
+  if (!parentId) return null;
+  for (const layer of layers) {
+    const parent = layer.objects.find((obj) => obj.id === parentId);
+    if (parent) return parent;
+  }
+  return null;
+}
+
 /** Every visible material section is a standard 1200×600 or 600×600 rectangle. */
 function hasStandardT24Sections(layers: Layer[]): boolean {
   let found = false;
@@ -78,6 +95,7 @@ function hasStandardT24Sections(layers: Layer[]): boolean {
         continue;
       }
       if (!isStandardT24Section(obj)) return false;
+      if (sectionParent(layers, obj.parentId)?.type !== 'rect') return false;
       found = true;
     }
   }
@@ -996,7 +1014,13 @@ export function collectSoloFasteners(layers: Layer[]): Point[] {
       ) {
         continue;
       }
-      points.push(...soloFastenerPoints(obj));
+      const parent = sectionParent(layers, obj.parentId);
+      const next = soloFastenerPoints(obj);
+      if (!parent || parent.type === 'rect') {
+        points.push(...next);
+        continue;
+      }
+      points.push(...next.filter((point) => pointInsideShape(parent, point)));
     }
   }
   return points;
