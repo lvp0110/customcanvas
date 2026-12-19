@@ -40,7 +40,7 @@ import {
   type CircleLayoutPrefer,
   type SectionShape,
 } from '../utils/shapes';
-import { isT24MaterialLayout } from '../utils/suspension';
+import { isSoloMaterialReady, isT24MaterialReady } from '../utils/suspension';
 import { getStoredTheme, remapThemeInkOnLayers, THEME_CANVAS } from '../utils/theme';
 
 const MAX_HISTORY = 50;
@@ -277,7 +277,7 @@ function clearedSectionLayout(): Pick<
 }
 
 function layoutAllowsT24(state: AppState): boolean {
-  return isT24MaterialLayout({
+  return isT24MaterialReady(state.layers, {
     sectionGapXMm: state.sectionGapXMm,
     sectionGapYMm: state.sectionGapYMm,
     sectionInsetXMm: state.sectionInsetXMm,
@@ -287,12 +287,18 @@ function layoutAllowsT24(state: AppState): boolean {
 
 function reducer(state: StoreState, action: Action): StoreState {
   const next = reduceCanvas(state, action);
-  if (!next.present.suspensionCalcActive || layoutAllowsT24(next.present)) {
-    return next;
-  }
+  const closeT24 =
+    next.present.suspensionCalcActive && !layoutAllowsT24(next.present);
+  const closeSolo =
+    next.present.soloCalcActive && !isSoloMaterialReady(next.present.layers);
+  if (!closeT24 && !closeSolo) return next;
   return {
     ...next,
-    present: { ...next.present, suspensionCalcActive: false },
+    present: {
+      ...next.present,
+      suspensionCalcActive: closeT24 ? false : next.present.suspensionCalcActive,
+      soloCalcActive: closeSolo ? false : next.present.soloCalcActive,
+    },
   };
 }
 
@@ -478,6 +484,12 @@ function reduceCanvas(state: StoreState, action: Action): StoreState {
         },
       };
     case 'TOGGLE_SOLO_CALC': {
+      if (!isSoloMaterialReady(present.layers)) {
+        return {
+          ...state,
+          present: { ...present, soloCalcActive: false },
+        };
+      }
       const soloCalcActive = !present.soloCalcActive;
       return {
         ...state,

@@ -56,6 +56,76 @@ export function isT24MaterialLayout(layout: MaterialLayout): boolean {
   );
 }
 
+const T24_SECTION_PRESETS = new Set(['1200x600', '600x1200', '600x600']);
+
+/** Standard T-24 rectangles: 1200×600, including the rotated 600×1200, and 600×600. */
+function isStandardT24Section(obj: CanvasObject): boolean {
+  return (
+    obj.type === 'rect' &&
+    !!obj.section &&
+    !!obj.sectionPreset &&
+    T24_SECTION_PRESETS.has(obj.sectionPreset)
+  );
+}
+
+/** Every visible material section is a standard 1200×600 or 600×600 rectangle. */
+function hasStandardT24Sections(layers: Layer[]): boolean {
+  let found = false;
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    for (const obj of layer.objects) {
+      if ((obj.type !== 'rect' && obj.type !== 'ellipse') || !obj.section) {
+        continue;
+      }
+      if (!isStandardT24Section(obj)) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
+/** T-24 runs only for standard rectangles laid without gaps or insets. */
+export function isT24MaterialReady(
+  layers: Layer[],
+  layout: MaterialLayout,
+): boolean {
+  return isT24MaterialLayout(layout) && hasStandardT24Sections(layers);
+}
+
+const SOLO_SECTION_PRESETS = new Set([
+  '1200x600',
+  '600x1200',
+  '600x600',
+  'd800',
+  'd1180',
+]);
+
+/** Standard SOLO sections: 1200×600, 600×600, Ø800 and Ø1180. */
+function isStandardSoloSection(obj: CanvasObject): boolean {
+  return (
+    (obj.type === 'rect' || obj.type === 'ellipse') &&
+    !!obj.section &&
+    !!obj.sectionPreset &&
+    SOLO_SECTION_PRESETS.has(obj.sectionPreset)
+  );
+}
+
+/** Every visible material section is a standard SOLO size. */
+export function isSoloMaterialReady(layers: Layer[]): boolean {
+  let found = false;
+  for (const layer of layers) {
+    if (layer.visible === false) continue;
+    for (const obj of layer.objects) {
+      if ((obj.type !== 'rect' && obj.type !== 'ellipse') || !obj.section) {
+        continue;
+      }
+      if (!isStandardSoloSection(obj)) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
 type RectMm = { x: number; y: number; w: number; h: number };
 type Interval = { a: number; b: number };
 type RunnerAxis = 'v' | 'h';
@@ -637,7 +707,7 @@ function layoutKey(layout: MaterialLayout): string {
 }
 
 function measureT24Grids(layers: Layer[], layout: MaterialLayout): MeasuredGrid[] {
-  if (!isT24MaterialLayout(layout)) return [];
+  if (!isT24MaterialReady(layers, layout)) return [];
   const key = layoutKey(layout);
   if (gridCache?.layers === layers && gridCache.key === key) return gridCache.grids;
 
@@ -787,7 +857,7 @@ export function calcSuspensionSystem(
 ): SuspensionCalc {
   const figures = sumFigurePlan(layers);
 
-  if (!isT24MaterialLayout(layout)) {
+  if (!isT24MaterialReady(layers, layout)) {
     return {
       figureCount: figures.figureCount,
       sections: [],
@@ -913,8 +983,9 @@ function soloFastenerPoints(
   return points;
 }
 
-/** Evenly spaced SOLO fasteners on every laid section. */
+/** Evenly spaced SOLO fasteners on standard laid sections. */
 export function collectSoloFasteners(layers: Layer[]): Point[] {
+  if (!isSoloMaterialReady(layers)) return [];
   const points: Point[] = [];
   for (const layer of layers) {
     if (layer.visible === false) continue;
@@ -934,6 +1005,15 @@ export function collectSoloFasteners(layers: Layer[]): Point[] {
 /** SOLO panels use the laid section sizes and ignore gaps and insets. */
 export function calcSoloPanels(layers: Layer[]): SoloCalc {
   const figures = sumFigurePlan(layers);
+  if (!isSoloMaterialReady(layers)) {
+    return {
+      figureCount: figures.figureCount,
+      sections: [],
+      sectionCount: 0,
+      panelCount: 0,
+      fastenerCount: 0,
+    };
+  }
   const material = collectMaterial(layers, false);
   return {
     figureCount: figures.figureCount,

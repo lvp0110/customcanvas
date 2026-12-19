@@ -3,7 +3,8 @@ import { useCanvas } from '../store/CanvasContext';
 import {
   calcSoloPanels,
   calcSuspensionSystem,
-  isT24MaterialLayout,
+  isSoloMaterialReady,
+  isT24MaterialReady,
 } from '../utils/suspension';
 import { formatAreaM2 } from '../utils/units';
 
@@ -13,14 +14,15 @@ function formatLinearM(meters: number): string {
 
 export function SuspensionCalcPanel() {
   const { state, dispatch } = useCanvas();
-  const layoutReady = isT24MaterialLayout({
+  const layoutReady = isT24MaterialReady(state.layers, {
     sectionGapXMm: state.sectionGapXMm,
     sectionGapYMm: state.sectionGapYMm,
     sectionInsetXMm: state.sectionInsetXMm,
     sectionInsetYMm: state.sectionInsetYMm,
   });
   const open = state.suspensionCalcActive && layoutReady;
-  const soloOpen = state.soloCalcActive;
+  const soloReady = isSoloMaterialReady(state.layers);
+  const soloOpen = state.soloCalcActive && soloReady;
   const calc = useMemo(() => {
     if (!open) return null;
     return calcSuspensionSystem(state.layers, {
@@ -133,6 +135,7 @@ export function SuspensionCalcPanel() {
         type="button"
         className="calc-subtitle calc-subtitle-next"
         aria-expanded={soloOpen}
+        disabled={!soloReady}
         onClick={() => dispatch({ type: 'TOGGLE_SOLO_CALC' })}
       >
         <span>SOLO</span>

@@ -28,7 +28,8 @@ import {
   collectFigurePlanMetrics,
   collectSoloFasteners,
   collectT24Overlay,
-  isT24MaterialLayout,
+  isSoloMaterialReady,
+  isT24MaterialReady,
 } from '../utils/suspension';
 import {
   buildShapeFromBounds,
@@ -224,12 +225,12 @@ export function CanvasStage() {
       sectionInsetXMm: state.sectionInsetXMm,
       sectionInsetYMm: state.sectionInsetYMm,
     };
-    if (state.suspensionCalcActive && isT24MaterialLayout(materialLayout)) {
+    if (state.suspensionCalcActive && isT24MaterialReady(layers, materialLayout)) {
       const overlay = collectT24Overlay(layers, materialLayout);
       drawRunnerLines(ctx, overlay.main, overlay.cross);
       drawHangerPoints(ctx, overlay.hangers);
     }
-    if (state.soloCalcActive) {
+    if (state.soloCalcActive && isSoloMaterialReady(layers)) {
       drawHangerPoints(ctx, collectSoloFasteners(layers));
     }
     drawFigurePlanMetrics(ctx, collectFigurePlanMetrics(layers), settings.width);
