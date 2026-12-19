@@ -1,7 +1,7 @@
 import type { CanvasObject, FillStyle, Layer, Point, SizeMm, StrokeStyle } from '../types';
 import { getObjectBounds } from './draw';
 import { uid } from './id';
-import { findDrawingMmPerPx, pxSizeToMmCalibrated } from './layout';
+import { findDrawingMmPerPx, findScaleRefObject, pxSizeToMmCalibrated } from './layout';
 import { getStoredTheme, THEME_CANVAS } from './theme';
 import { PX_PER_MM, roundMm } from './units';
 
@@ -449,8 +449,12 @@ export function polygonFromClosedLines(
   };
   const b = getObjectBounds(polygon);
   const sizeMm = pxSizeToMmCalibrated(b.w, b.h, layers);
+  // The scale line is removed with the loop. Keep that drawing scale on the polygon
+  // so section fill still measures the figure in the calibrated millimetres.
+  const scaleRef = findScaleRefObject(layers);
+  const keepScale = !!scaleRef && loop.lineIds.includes(scaleRef.id);
   return {
-    polygon: { ...polygon, sizeMm },
+    polygon: { ...polygon, sizeMm, ...(keepScale ? { scaleRef: true } : {}) },
     lineIds: loop.lineIds,
   };
 }
